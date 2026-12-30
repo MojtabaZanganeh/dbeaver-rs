@@ -71,6 +71,8 @@ try {
   const tabs = page.getByRole('tab');
   await expect(rows.first()).toContainText('Nima Karimi', { timeout: 30_000 });
   await expect(page.locator('.table-name').getByText('customers', { exact: true })).toBeAttached();
+  assert.equal(await page.locator('#sql-highlights').textContent(), await editor.inputValue());
+  await page.screenshot({ path: join(screenshots, 'initial-syntax.png'), animations: 'disabled' });
   const draft = '-- بررسی مشتریان 👋\n' + await editor.inputValue();
   await editor.fill(draft);
   for (const [language, theme] of [['en', 'dark'], ['fa', 'dark'], ['fa', 'light'], ['en', 'light']]) {

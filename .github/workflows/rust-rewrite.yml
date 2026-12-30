@@ -65,6 +65,24 @@ jobs:
           persist-credentials: false
       - name: Set up Rust and the WebAssembly target
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target wasm32-unknown-unknown
+      - name: Reuse locked Rust dependencies for Windows and WebAssembly
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: cargo-win-x64-v1-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('rust/app/Cargo.lock', 'rust/app/**/Cargo.toml') }}
+          restore-keys: |
+            cargo-win-x64-v1-${{ env.RUSTUP_TOOLCHAIN }}-
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/app/target/release/.fingerprint
+            rust/app/target/release/build
+            rust/app/target/release/deps
+            rust/app/target/wasm32-unknown-unknown/release/.fingerprint
+            rust/app/target/wasm32-unknown-unknown/release/build
+            rust/app/target/wasm32-unknown-unknown/release/deps
+            !rust/app/target/release/.fingerprint/dbeaver-rs-*
+            !rust/app/target/release/build/dbeaver-rs-*
+            !rust/app/target/release/deps/dbeaver_rs-*
       - name: Install verified Trunk on the runner
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'trunk.zip'
@@ -96,6 +114,44 @@ jobs:
         with:
           name: dbeaver-rs-windows-x64
           path: rust/app/target/release/dbeaver-rs.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-installer:
+    name: Windows x64 NSIS installer
+    needs: desktop
+    runs-on: windows-2025
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dbeaver-rs-windows-x64
+          path: rust/app/target/release
+      - name: Set up Cargo for reading the workspace
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - name: Install the verified Tauri CLI on the runner
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'tauri.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'tauri'
+          Invoke-WebRequest -Uri 'https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-x86_64-pc-windows-msvc.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'b4ecddd30c3150e0c9ca829a2b65d8c56e03adfb94bb9bb2437cafb2c0b32f3c') {
+            throw 'Unexpected Tauri CLI archive digest'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $tools
+          $cli = Get-ChildItem -LiteralPath $tools -Filter cargo-tauri.exe -File -Recurse | Select-Object -First 1
+          if (-not $cli) { throw 'No Cargo Tauri executable in archive' }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $cli.DirectoryName
+      - name: Package the already tested portable executable
+        working-directory: rust/app
+        run: cargo tauri bundle --bundles nsis --ci --no-sign --no-binary-patching --features custom-protocol
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dbeaver-rs-windows-x64-installer
+          path: rust/app/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 14
 

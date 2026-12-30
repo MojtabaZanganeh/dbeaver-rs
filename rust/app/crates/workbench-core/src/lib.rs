@@ -101,7 +101,7 @@ impl Database {
     }
     pub fn inspect(&self) -> Result<Vec<TableInfo>, DbError> {
         let connection = self.try_connection()?;
-        let mut statement = connection.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
+        let mut statement = connection.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND substr(name, 1, 7) COLLATE NOCASE <> 'sqlite_' ORDER BY name")?;
         let objects = statement
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -109,7 +109,7 @@ impl Database {
         for (name, kind) in objects {
             // Bind the pragma identifier as a value; do not concatenate SQL.
             let mut columns = connection.prepare(
-                "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid",
+                "SELECT name, type, \"notnull\", pk, pk = 1 AND upper(type) = 'INTEGER' AND NOT EXISTS (SELECT 1 FROM pragma_index_list(?1) WHERE origin = 'pk') FROM pragma_table_info(?1) ORDER BY cid",
             )?;
             let columns = columns
                 .query_map([&name], |r| {
@@ -117,7 +117,7 @@ impl Database {
                     Ok(ColumnInfo {
                         name: r.get(0)?,
                         data_type: r.get(1)?,
-                        nullable: r.get::<_, i64>(2)? == 0 && !primary_key,
+                        nullable: r.get::<_, i64>(2)? == 0 && !r.get::<_, bool>(4)?,
                         primary_key,
                     })
                 })?
@@ -140,8 +140,8 @@ impl Database {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         next.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
-        next.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
         restrict_session(&next)?;
+        next.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
         self.replace(next)
     }
     fn replace(&self, replacement: Connection) -> Result<(), DbError> {
@@ -186,33 +186,62 @@ fn execute_one(
     if result.columns.is_empty() {
         statement.execute([])?;
     } else {
-        let readonly = statement.readonly();
-        let mut rows = statement.query([])?;
-        let mut bytes = 0_usize;
-        while let Some(row) = rows.next()? {
-            if result.rows.len() >= MAX_ROWS {
-                result.truncated = true;
-                if readonly {
-                    break;
-                }
-                // Finish RETURNING writes even after the visible grid reaches its cap.
-                continue;
+        // SQLite can apply a RETURNING write on its first step. Keep it reversible
+        // until all cell conversions and bounds checks have succeeded.
+        let needs_savepoint = !statement.readonly();
+        if needs_savepoint {
+            connection.execute_batch("SAVEPOINT workbench_result")?;
+        }
+        let read = collect_rows(&mut statement, &mut result);
+        drop(statement);
+        if needs_savepoint {
+            connection.progress_handler(0, None::<fn() -> bool>);
+            let finish = read.and_then(|()| {
+                connection
+                    .execute_batch("RELEASE workbench_result")
+                    .map_err(DbError::from)
+            });
+            if finish.is_err() && !connection.is_autocommit() {
+                connection
+                    .execute_batch("ROLLBACK TO workbench_result; RELEASE workbench_result")?;
             }
-            let mut cells = Vec::with_capacity(result.columns.len());
-            for index in 0..result.columns.len() {
-                let (cell, size) = cell_value(row.get_ref(index)?)?;
-                bytes = bytes.saturating_add(size);
-                if bytes > MAX_RESULT_BYTES {
-                    return Err(DbError::ResultTooLarge);
-                }
-                cells.push(cell);
-            }
-            result.rows.push(cells);
+            finish?;
+        } else {
+            read?;
         }
     }
     result.rows_affected = connection.total_changes().saturating_sub(changes_before);
     result.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(result)
+}
+fn collect_rows(
+    statement: &mut rusqlite::Statement<'_>,
+    result: &mut QueryResult,
+) -> Result<(), DbError> {
+    let readonly = statement.readonly();
+    let mut rows = statement.query([])?;
+    let mut bytes = 0_usize;
+    while let Some(row) = rows.next()? {
+        if result.rows.len() >= MAX_ROWS {
+            result.truncated = true;
+            if readonly {
+                break;
+            }
+            // Finish RETURNING writes even after the visible grid reaches its cap.
+            continue;
+        }
+        let mut cells = Vec::with_capacity(result.columns.len());
+        for index in 0..result.columns.len() {
+            let (cell, size) = cell_value(row.get_ref(index)?)?;
+            bytes = bytes.saturating_add(size);
+            if bytes > MAX_RESULT_BYTES {
+                return Err(DbError::ResultTooLarge);
+            }
+            cells.push(cell);
+        }
+        result.rows.push(cells);
+    }
+    Ok(())
 }
 fn cell_value(value: ValueRef<'_>) -> Result<(CellValue, usize), DbError> {
     let cell = match value {
@@ -365,6 +394,49 @@ mod tests {
             CellValue::Integer("42".into())
         );
         assert_eq!(db.inspect()?[0].name, "saved");
+        Ok(())
+    }
+    #[test]
+    fn failed_returning_conversion_rolls_back_only_that_write() -> Result<(), DbError> {
+        let db = Database::demo()?;
+        db.execute("CREATE TABLE scratch(id INTEGER PRIMARY KEY)")?;
+        db.execute("BEGIN")?;
+        db.execute("INSERT INTO scratch VALUES(1)")?;
+        assert!(matches!(
+            db.execute("INSERT INTO scratch VALUES(2) RETURNING CAST(X'FF' AS TEXT)"),
+            Err(DbError::InvalidUtf8)
+        ));
+        let result = db.execute("INSERT INTO scratch VALUES(3) RETURNING id")?;
+        assert_eq!(result.rows_affected, 1);
+        db.execute("COMMIT")?;
+        assert_eq!(
+            db.execute("SELECT group_concat(id, ',') FROM (SELECT id FROM scratch ORDER BY id)")?
+                .rows[0][0],
+            CellValue::Text("1,3".into())
+        );
+        Ok(())
+    }
+    #[test]
+    fn navigator_respects_user_prefixes_and_nullable_keys() -> Result<(), DbError> {
+        let db = Database::demo()?;
+        db.execute("CREATE TABLE sqlitefoo(a TEXT, b TEXT, PRIMARY KEY (a,b))")?;
+        db.execute("INSERT INTO sqlitefoo VALUES(NULL,'x')")?;
+        let tables = db.inspect()?;
+        let composite = tables
+            .iter()
+            .find(|t| t.name == "sqlitefoo")
+            .ok_or(DbError::EmptySql)?;
+        assert!(
+            composite
+                .columns
+                .iter()
+                .all(|c| c.primary_key && c.nullable)
+        );
+        let customers = tables
+            .iter()
+            .find(|t| t.name == "customers")
+            .ok_or(DbError::EmptySql)?;
+        assert!(!customers.columns[0].nullable);
         Ok(())
     }
     #[test]
