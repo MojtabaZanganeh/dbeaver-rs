@@ -1,0 +1,100 @@
+// Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
+//! Keys shared by English and Persian. Adding a label requires both translations.
+pub type Label = (&'static str, &'static str);
+pub const WORKSPACE: Label = ("SQL workspace", "فضای کار SQL");
+pub const OPEN: Label = ("Open database", "باز کردن پایگاه داده");
+pub const OPEN_HINT: Label = (
+    "Open a SQLite file in read-only mode",
+    "باز کردن فایل SQLite در حالت فقط‌خواندنی",
+);
+pub const SOURCE: Label = ("Database navigator", "پیمایش پایگاه داده");
+pub const REFRESH: Label = ("Refresh schema", "به‌روزرسانی ساختار");
+pub const SEARCH: Label = ("Find a table or view", "جست‌وجوی جدول یا نما");
+pub const TABLES: Label = ("Tables", "جدول‌ها");
+pub const VIEWS: Label = ("Views", "نماها");
+pub const SHOW_COLUMNS: Label = ("Show columns", "نمایش ستون‌ها");
+pub const PREVIEW: Label = (
+    "View the first 100 rows in a new tab",
+    "نمایش ۱۰۰ ردیف نخست در زبانهٔ جدید",
+);
+pub const NONE: Label = ("No matches", "موردی پیدا نشد");
+pub const EMPTY: Label = ("No tables or views", "جدول یا نمایی وجود ندارد");
+pub const DEMO: Label = ("Sample database", "پایگاه دادهٔ نمونه");
+pub const DEMO_NOTE: Label = (
+    "Changes live in memory until you switch databases, reset or quit.",
+    "تغییرات تا زمان تعویض پایگاه داده، بازنشانی یا خروج در حافظه می‌مانند.",
+);
+pub const FILE_NOTE: Label = (
+    "This file is open in read-only mode.",
+    "این فایل در حالت فقط‌خواندنی باز شده است.",
+);
+pub const RESET: Label = ("Reset sample", "بازنشانی نمونه");
+pub const TO_DEMO: Label = ("Use sample database", "استفاده از پایگاه نمونه");
+pub const RESET_PROMPT: Label = (
+    "Discard changes to the in-memory sample and start again? Your SQL tabs stay open.",
+    "تغییرات ذخیره‌نشدهٔ پایگاه نمونه پاک شود؟ زبانه‌های SQL باز می‌مانند.",
+);
+pub const OPEN_PROMPT: Label = (
+    "Opening a file discards changes to the sample database. Keep going?",
+    "با باز کردن فایل، تغییرات پایگاه نمونه پاک می‌شود. ادامه می‌دهید؟",
+);
+pub const NEW: Label = ("New SQL tab", "زبانهٔ جدید SQL");
+pub const CLOSE: Label = ("Close SQL tab", "بستن زبانهٔ SQL");
+pub const CLOSE_PROMPT: Label = ("Discard this SQL draft?", "این پیش‌نویس SQL حذف شود؟");
+pub const EDITOR: Label = ("SQL editor", "ویرایشگر SQL");
+pub const RUN: Label = ("Run query", "اجرای پرس‌وجو");
+pub const RUN_HINT: Label = (
+    "Run the selection or one SQL statement · Ctrl+Enter",
+    "اجرای بخش انتخاب‌شده یا یک دستور SQL با Ctrl+Enter",
+);
+pub const CANCEL: Label = ("Cancel query", "لغو پرس‌وجو");
+pub const RUNNING: Label = ("Running query…", "در حال اجرای پرس‌وجو…");
+pub const BUSY: Label = ("Working…", "در حال پردازش…");
+pub const TIP: Label = (
+    "Select a statement to run it on its own.",
+    "برای اجرای یک دستور، همان بخش را انتخاب کنید.",
+);
+pub const QUERY: Label = ("Query", "پرس‌وجو");
+pub const RESULT: Label = ("Results", "نتایج");
+pub const FILTER: Label = ("Filter results", "فیلتر نتایج");
+pub const EXPORT: Label = ("Export CSV", "خروجی CSV");
+pub const EXPORTED: Label = ("CSV saved", "فایل CSV ذخیره شد");
+pub const EXPORT_HINT: Label = (
+    "Export all returned rows, including filtered rows",
+    "ذخیرهٔ همهٔ ردیف‌های نتیجه، حتی ردیف‌های پنهان‌شده با فیلتر",
+);
+pub const EMPTY_RESULT: Label = ("No rows returned", "ردیفی برای نمایش وجود ندارد");
+pub const RUN_FIRST: Label = (
+    "Run a statement to view its results.",
+    "برای دیدن نتیجه، یک دستور اجرا کنید.",
+);
+pub const ROWS: Label = ("rows", "ردیف");
+pub const CHANGED: Label = ("rows affected", "ردیف تغییر کرد");
+pub const COMPLETE: Label = ("Statement complete", "دستور اجرا شد");
+pub const TRUNCATED: Label = (
+    "Partial result • refine your query to export",
+    "نتیجه ناقص است. برای خروجی گرفتن، پرس‌وجو را محدود کنید",
+);
+pub const FAILED: Label = ("Query failed", "اجرای پرس‌وجو ناموفق بود");
+pub const READ_ONLY: Label = ("Read only", "فقط‌خواندنی");
+pub const IN_MEMORY: Label = ("In memory", "در حافظه");
+pub const DETAILS: Label = ("Row details", "جزئیات ردیف");
+pub const DETAIL_TOGGLE: Label = ("Toggle row details", "نمایش یا پنهان کردن جزئیات ردیف");
+pub const SELECT_ROW: Label = (
+    "Select a row to inspect values.",
+    "برای دیدن جزئیات، یک ردیف را انتخاب کنید.",
+);
+pub const EMPTY_STRING: Label = ("Empty string", "رشتهٔ خالی");
+pub const EMPTY_BLOB: Label = ("Empty blob", "دادهٔ باینری خالی");
+pub const LIGHT: Label = ("Switch to light theme", "فعال کردن تم روشن");
+pub const DARK: Label = ("Switch to dark theme", "فعال کردن تم تیره");
+pub const HIDE_NAV: Label = (
+    "Toggle database navigator",
+    "نمایش یا پنهان کردن پیمایش پایگاه داده",
+);
+pub const DISMISS: Label = ("Dismiss", "بستن");
+pub const NEXT: Label = ("Next page", "صفحهٔ بعد");
+pub const PREVIOUS: Label = ("Previous page", "صفحهٔ قبل");
+pub const READY: Label = ("Ready", "آماده");
+pub const ERROR: Label = ("Error", "خطا");
+pub const LINES: Label = ("lines", "خط");

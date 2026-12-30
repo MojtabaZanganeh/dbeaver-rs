@@ -1,0 +1,13 @@
+[package]
+name = "workbench-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits"] }
+workbench-types = { path = "../workbench-types" }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

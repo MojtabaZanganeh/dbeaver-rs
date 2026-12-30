@@ -1,0 +1,19 @@
+[package]
+name = "dbeaver-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Independent Rust database workbench"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+workbench-core = { path = "../crates/workbench-core" }
+csv-export = { path = "../crates/csv-export" }
+tauri = { version = "2", features = [] }
+rfd = "0.15"
+tempfile = "3"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
