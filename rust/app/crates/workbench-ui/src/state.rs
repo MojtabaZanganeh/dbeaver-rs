@@ -20,6 +20,22 @@ pub enum Job {
     Inspect,
     File,
     Export,
+    Transaction,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionAction {
+    Sample,
+    Open,
+    Create,
+    Edit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Transaction {
+    Begin,
+    Commit,
+    Rollback,
 }
 
 #[derive(Clone)]
@@ -27,7 +43,7 @@ pub struct Tab {
     pub id: usize,
     pub title: Option<String>,
     pub sql: String,
-    pub edited: bool,
+    initial_sql: String,
     pub result: Option<Arc<QueryResult>>,
     pub error: Option<String>,
 }
@@ -36,8 +52,8 @@ impl Tab {
         Self {
             id,
             title,
+            initial_sql: sql.clone(),
             sql,
-            edited: false,
             result: None,
             error: None,
         }
@@ -49,6 +65,10 @@ pub struct Workspace {
     pub fa: RwSignal<bool>,
     pub dark: RwSignal<bool>,
     pub filename: RwSignal<Option<String>>,
+    pub writable: RwSignal<bool>,
+    pub transaction: RwSignal<Option<bool>>,
+    pub notice: RwSignal<Option<m::Label>>,
+    before_transaction: RwSignal<bool>,
     pub tabs: RwSignal<Vec<Tab>>,
     pub active: RwSignal<usize>,
     pub draft: RwSignal<String>,
@@ -84,6 +104,10 @@ impl Workspace {
             fa: RwSignal::new(saved(LANGUAGE_KEY).as_deref() == Some("fa")),
             dark: RwSignal::new(saved(THEME_KEY).as_deref() != Some("light")),
             filename: RwSignal::new(None),
+            writable: RwSignal::new(false),
+            transaction: RwSignal::new(None),
+            notice: RwSignal::new(None),
+            before_transaction: RwSignal::new(false),
             tabs: RwSignal::new(vec![
                 Tab::new(1, None, CUSTOMERS.into()),
                 Tab::new(2, None, SUMMARY.into()),
@@ -104,7 +128,40 @@ impl Workspace {
             changed: RwSignal::new(false),
         };
         s.apply_preferences();
+        s.sync_language();
+        s.watch_drafts();
         s
+    }
+    // Keep the native close warning in sync without sending any SQL or per-keystroke traffic.
+    fn watch_drafts(self) {
+        let dirty = Memo::new(move |_| {
+            let active = self.active.get();
+            self.tabs.with(|tabs| {
+                tabs.iter().enumerate().any(|(i, tab)| {
+                    if i == active {
+                        self.draft.with(|draft| draft != &tab.initial_sql)
+                    } else {
+                        tab.sql != tab.initial_sql
+                    }
+                })
+            })
+        });
+        Effect::new(move |_| {
+            let changed = dirty.get();
+            spawn_local(async move {
+                if let Err(error) = bridge::set_dirty(changed).await {
+                    self.alert.set(Some(error));
+                }
+            });
+        });
+    }
+    pub fn sync_language(self) {
+        let lang = if self.fa.get_untracked() { "fa" } else { "en" };
+        spawn_local(async move {
+            if let Err(error) = bridge::set_language(lang).await {
+                self.alert.set(Some(error));
+            }
+        });
     }
     pub fn apply_preferences(self) {
         let fa = self.fa.get_untracked();
@@ -143,6 +200,18 @@ impl Workspace {
     pub fn file(self) -> bool {
         self.filename.with(Option::is_some)
     }
+    pub fn mode(self) -> m::Label {
+        if self.writable.get() {
+            m::WRITABLE
+        } else if self.file() {
+            m::READ_ONLY
+        } else {
+            m::IN_MEMORY
+        }
+    }
+    pub fn switch_locked(self) -> bool {
+        self.locked() || self.transaction.get() != Some(false)
+    }
     pub fn name(self) -> String {
         self.filename
             .get()
@@ -174,7 +243,6 @@ impl Workspace {
         let sql = self.draft.get_untracked();
         self.tabs.update(|tabs| {
             if let Some(t) = tabs.get_mut(i) {
-                t.edited |= t.sql != sql;
                 t.sql = sql;
             }
         });
@@ -205,7 +273,11 @@ impl Workspace {
         if n <= 1 || index >= n {
             return;
         }
-        if self.tabs.with_untracked(|tabs| tabs[index].edited) && !self.ask(m::CLOSE_PROMPT) {
+        if self
+            .tabs
+            .with_untracked(|tabs| tabs[index].sql != tabs[index].initial_sql)
+            && !self.ask(m::CLOSE_PROMPT)
+        {
             return;
         }
         let active = self.active.get_untracked();
@@ -251,6 +323,8 @@ impl Workspace {
         self.save_draft();
         self.clear_grid();
         self.alert.set(None);
+        self.notice.set(None);
+        let changed_before = self.changed.get_untracked();
         self.busy.set(Some(Job::Query));
         let i = self.active.get_untracked();
         self.tabs.update(|tabs| {
@@ -272,6 +346,9 @@ impl Workspace {
                 Err(message) => self.tabs.update(|tabs| tabs[i].error = Some(message)),
             }
             self.busy.set(Some(Job::Inspect));
+            if self.transaction.get_untracked() == Some(false) {
+                self.before_transaction.set(changed_before);
+            }
             self.read_schema().await;
             self.busy.set(None);
         });
@@ -287,10 +364,73 @@ impl Workspace {
         });
     }
     async fn read_schema(self) {
+        // Failed SQL may leave the transaction open or cause SQLite to roll it back.
+        // Never infer this from the text of the statement or the last successful action.
+        match bridge::transaction_active().await {
+            Ok(active) => self.transaction.set(Some(active)),
+            Err(error) => {
+                self.transaction.set(None);
+                self.alert.set(Some(error));
+            }
+        }
         match bridge::inspect().await {
             Ok(tables) => self.tables.set(tables),
-            Err(e) => self.alert.set(Some(e)),
+            Err(e) => {
+                self.tables.set(vec![]);
+                if self.alert.with_untracked(Option::is_none) {
+                    self.alert.set(Some(e));
+                }
+            }
         }
+    }
+    pub fn transact(self, action: Transaction) {
+        if self.busy.get_untracked().is_some() {
+            return;
+        }
+        let active = self.transaction.get_untracked();
+        if active != Some(action != Transaction::Begin) {
+            return;
+        }
+        if action == Transaction::Begin
+            && self.filename.with_untracked(Option::is_some)
+            && !self.writable.get_untracked()
+        {
+            return;
+        }
+        self.busy.set(Some(Job::Transaction));
+        self.alert.set(None);
+        self.exported.set(false);
+        self.notice.set(None);
+        spawn_local(async move {
+            let result = match action {
+                Transaction::Begin => bridge::begin().await,
+                Transaction::Commit => bridge::commit().await,
+                Transaction::Rollback => bridge::rollback().await,
+            };
+            match result {
+                Ok(()) => match action {
+                    Transaction::Begin => self.before_transaction.set(self.changed.get_untracked()),
+                    Transaction::Commit => self.notice.set(Some(m::COMMITTED)),
+                    Transaction::Rollback => {
+                        self.changed.set(self.before_transaction.get_untracked());
+                        self.clear_results();
+                        self.notice.set(Some(m::ROLLED_BACK));
+                    }
+                },
+                Err(error) => self.alert.set(Some(error)),
+            }
+            self.read_schema().await;
+            self.busy.set(None);
+        });
+    }
+    fn clear_results(self) {
+        self.clear_grid();
+        self.tabs.update(|tabs| {
+            for tab in tabs {
+                tab.result = None;
+                tab.error = None;
+            }
+        });
     }
     pub fn refresh(self) {
         if self.busy.get_untracked().is_some() {
@@ -303,8 +443,9 @@ impl Workspace {
             self.busy.set(None);
         });
     }
-    pub fn change_database(self, open_file: bool) {
-        if self.busy.get_untracked().is_some() {
+    pub fn change_database(self, action: ConnectionAction) {
+        let open_file = action != ConnectionAction::Sample;
+        if self.busy.get_untracked().is_some() || self.transaction.get_untracked() != Some(false) {
             return;
         }
         if self.filename.with_untracked(Option::is_none)
@@ -320,25 +461,27 @@ impl Workspace {
         self.alert.set(None);
         self.busy.set(Some(Job::File));
         spawn_local(async move {
-            let opened = if open_file {
-                bridge::open().await
-            } else {
-                bridge::reset().await.map(|()| None)
+            let opened = match action {
+                ConnectionAction::Sample => bridge::reset().await.map(|()| None),
+                ConnectionAction::Open => bridge::open().await,
+                ConnectionAction::Edit => bridge::open_writable().await,
+                ConnectionAction::Create => bridge::create_sqlite().await,
             };
             self.busy.set(None);
             match opened {
                 Ok(None) if open_file => (),
                 Ok(filename) => {
                     self.filename.set(filename);
+                    self.writable.set(matches!(
+                        action,
+                        ConnectionAction::Create | ConnectionAction::Edit
+                    ));
+                    self.transaction.set(None);
+                    self.before_transaction.set(false);
                     self.changed.set(false);
                     self.objects.set(String::new());
                     self.tables.set(vec![]);
-                    self.tabs.update(|tabs| {
-                        for t in tabs {
-                            t.result = None;
-                            t.error = None;
-                        }
-                    });
+                    self.clear_results();
                     self.add(None, if open_file { SCHEMA } else { CUSTOMERS }.into());
                     self.run(false);
                 }
@@ -361,6 +504,7 @@ impl Workspace {
         }
         self.alert.set(None);
         self.exported.set(false);
+        self.notice.set(None);
         self.busy.set(Some(Job::Export));
         spawn_local(async move {
             match bridge::export(&result).await {

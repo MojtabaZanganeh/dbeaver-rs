@@ -53,3 +53,39 @@ pub async fn open() -> Result<Option<String>, String> {
 pub async fn export(result: &QueryResult) -> Result<bool, String> {
     call("export_csv", Export { result }).await
 }
+
+#[derive(Serialize)]
+struct Language<'a> {
+    language: &'a str,
+}
+
+pub async fn set_language(language: &str) -> Result<(), String> {
+    call("set_language", Language { language }).await
+}
+pub async fn create_sqlite() -> Result<Option<String>, String> {
+    call("create_sqlite", Empty {}).await
+}
+pub async fn open_writable() -> Result<Option<String>, String> {
+    call("open_writable_sqlite", Empty {}).await
+}
+pub async fn transaction_active() -> Result<bool, String> {
+    call("transaction_active", Empty {}).await
+}
+pub async fn begin() -> Result<(), String> {
+    call("begin_transaction", Empty {}).await
+}
+pub async fn commit() -> Result<(), String> {
+    call("commit_transaction", Empty {}).await
+}
+pub async fn rollback() -> Result<(), String> {
+    call("rollback_transaction", Empty {}).await
+}
+
+#[derive(Serialize)]
+struct Dirty {
+    dirty: bool,
+}
+
+pub async fn set_dirty(dirty: bool) -> Result<(), String> {
+    call("set_dirty", Dirty { dirty }).await
+}

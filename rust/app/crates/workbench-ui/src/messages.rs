@@ -98,3 +98,43 @@ pub const PREVIOUS: Label = ("Previous page", "صفحهٔ قبل");
 pub const READY: Label = ("Ready", "آماده");
 pub const ERROR: Label = ("Error", "خطا");
 pub const LINES: Label = ("lines", "خط");
+
+pub const MORE_DATABASES: Label = ("More database options", "گزینه‌های بیشتر پایگاه داده");
+pub const CREATE_FILE: Label = ("Create SQLite database", "ساخت پایگاه دادهٔ SQLite");
+pub const CREATE_NOTE: Label = (
+    "Start with an empty local file.",
+    "با یک فایل محلی خالی شروع کنید.",
+);
+pub const EDIT_FILE: Label = ("Open for editing", "باز کردن برای ویرایش");
+pub const EDIT_NOTE: Label = (
+    "Choose a SQLite file. Commit to save your edits.",
+    "فایل SQLite را انتخاب کنید. برای ذخیره، تغییرات را ثبت کنید.",
+);
+pub const WRITABLE: Label = ("Read & write", "خواندن و نوشتن");
+pub const WRITABLE_NOTE: Label = (
+    "A write starts a transaction. Commit to save all changes or roll back to discard them.",
+    "با اولین تغییر، تراکنش آغاز می‌شود. برای ذخیره، تغییرات را ثبت کنید و برای لغو، آن‌ها را برگردانید.",
+);
+pub const OPEN_TRANSACTION: Label = ("Transaction open", "تراکنش باز");
+pub const SWITCH_LOCK: Label = (
+    "Commit or roll back before changing databases.",
+    "پیش از تغییر پایگاه داده، تراکنش را ثبت کنید یا برگردانید.",
+);
+pub const UNKNOWN_TRANSACTION: Label = ("Check transaction status", "بررسی وضعیت تراکنش");
+pub const BEGIN: Label = ("Begin transaction", "شروع تراکنش");
+pub const BEGIN_HINT: Label = (
+    "Group changes from all tabs in one transaction",
+    "تغییرات تمام زبانه‌ها را در یک تراکنش انجام دهید",
+);
+pub const COMMIT: Label = ("Commit", "ثبت تغییرات");
+pub const COMMIT_HINT: Label = (
+    "Save all changes in this transaction across all tabs",
+    "ذخیرهٔ همهٔ تغییرات این تراکنش در تمام زبانه‌ها",
+);
+pub const ROLLBACK: Label = ("Roll back", "بازگردانی");
+pub const ROLLBACK_HINT: Label = (
+    "Discard changes in this transaction across all tabs",
+    "لغو همهٔ تغییرات این تراکنش در تمام زبانه‌ها",
+);
+pub const COMMITTED: Label = ("Transaction committed", "تراکنش ثبت شد");
+pub const ROLLED_BACK: Label = ("Transaction rolled back", "تراکنش بازگردانده شد");

@@ -210,3 +210,37 @@ footer {height:30px;flex:none;background:var(--rail);border-top:1px solid var(--
   .highlighted textarea {position:relative;color:transparent}
   .highlighted textarea::selection {background:var(--raised);color:var(--ink)}
 }
+
+/* The primary open action always uses a read-only connection. */
+.db-picker {display:flex;align-items:center;position:relative}
+.db-picker .open {border-start-end-radius:0;border-end-end-radius:0}
+.more-files {height:34px;padding:0 8px;color:var(--accent);background:rgba(var(--accent-rgb),.08);border:1px solid rgba(var(--accent-rgb),.27);border-inline-start:0;border-start-start-radius:0;border-end-start-radius:0}
+.more-files .icon {width:13px}
+.more-files[aria-expanded=true] {background:rgba(var(--accent-rgb),.18)}
+.db-dismiss {position:fixed;inset:0;z-index:10}
+.db-options {position:absolute;z-index:11;inset-inline-end:0;top:calc(100% + 7px);width:292px;background:var(--rail);border:1px solid var(--line);border-radius:11px;box-shadow:0 10px 30px #07101d26;padding:6px}
+.db-options button {width:100%;justify-content:flex-start;gap:11px;text-align:start;white-space:normal;padding:11px}
+.db-options .icon {color:var(--accent);width:18px;height:18px}
+#open-writable .icon {color:var(--warm)}
+.db-options small {display:block;font-size:11px;line-height:1.65;margin-top:3px}
+.tools .pill {min-width:0;flex-shrink:1}
+.tools .mode {flex:none;white-space:nowrap}
+.tools .mode.writable {color:var(--warm)}
+.tools.in-transaction {background:color-mix(in srgb,var(--warm) 3%,var(--canvas));border-bottom-color:color-mix(in srgb,var(--warm) 34%,var(--line))}
+#transaction-state {flex:none}
+#transaction-state .subtle {height:30px;padding-inline:9px;font-size:11.5px;gap:5px}
+.active-transaction,.tx-status {display:flex;align-items:center;gap:7px}
+.tx-status {color:var(--warm);font-size:11.5px;white-space:nowrap;margin-inline-end:5px}
+.tx-status i {width:6px;height:6px;background:var(--warm);border-radius:50%}
+#commit-transaction {color:var(--accent);border-color:rgba(var(--accent-rgb),.35);background:rgba(var(--accent-rgb),.08)}
+#commit-transaction:not(:disabled):hover {background:rgba(var(--accent-rgb),.16)}
+#rollback-transaction:not(:disabled):hover {color:var(--error)}
+@media (max-width:1160px) {
+  .tools.in-transaction .mode,.tools.in-transaction kbd {display:none}
+  .tools.in-transaction {gap:9px;padding-inline:12px}
+  #transaction-state .subtle {padding-inline:7px}
+}
+@media (max-width:990px) {
+  #transaction-state .subtle .icon {display:none}
+  .tx-status {margin-inline-end:0}
+}

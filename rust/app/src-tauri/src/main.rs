@@ -7,9 +7,14 @@ use csv_export::{CsvOptions, CsvWriter, Field};
 use std::{
     io::{self, BufWriter, Write},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
-use tauri::State;
+use tauri::{Manager, State, WindowEvent};
+
+mod prompts;
 use workbench_core::{CellValue, Database, QueryResult, TableInfo};
 
 type Session = Arc<Database>;
@@ -47,15 +52,112 @@ fn cancel_query(db: State<'_, Session>) -> Result<(), String> {
     db.cancel_query().map_err(|e| e.to_string())
 }
 
+#[derive(Default)]
+struct EditorState {
+    persian: AtomicBool,
+    dirty: AtomicBool,
+}
+
 #[tauri::command]
-async fn open_database(db: State<'_, Session>) -> Result<Option<String>, String> {
+fn set_language(editor: State<'_, EditorState>, language: String) {
+    editor.persian.store(language == "fa", Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_dirty(editor: State<'_, EditorState>, dirty: bool) {
+    editor.dirty.store(dirty, Ordering::Relaxed);
+}
+
+fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    let session = window.state::<Session>();
+    let editor = window.state::<EditorState>();
+    let language = prompts::language(editor.persian.load(Ordering::Relaxed));
+    let dirty = editor.dirty.load(Ordering::Relaxed);
+    let Ok(transaction) = session.transaction_active() else {
+        api.prevent_close();
+        rfd::MessageDialog::new()
+            .set_parent(window)
+            .set_title(language.title)
+            .set_description(language.busy)
+            .show();
+        return;
+    };
+    let description = match (dirty, transaction) {
+        (false, false) => return,
+        (true, false) => language.unsaved,
+        (false, true) => language.transaction,
+        (true, true) => language.both,
+    };
+    let discard = rfd::MessageDialog::new()
+        .set_parent(window)
+        .set_title(language.title)
+        .set_level(rfd::MessageLevel::Warning)
+        .set_description(description)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        == rfd::MessageDialogResult::Yes;
+    if !discard || (transaction && session.rollback_transaction().is_err()) {
+        api.prevent_close();
+    }
+}
+
+#[tauri::command]
+fn transaction_active(db: State<'_, Session>) -> Result<bool, String> {
+    db.transaction_active().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn begin_transaction(db: State<'_, Session>) -> Result<(), String> {
     let session = Arc::clone(db.inner());
+    background(move || session.begin_transaction().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn commit_transaction(db: State<'_, Session>) -> Result<(), String> {
+    let session = Arc::clone(db.inner());
+    background(move || session.commit_transaction().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn rollback_transaction(db: State<'_, Session>) -> Result<(), String> {
+    let session = Arc::clone(db.inner());
+    background(move || session.rollback_transaction().map_err(|e| e.to_string())).await
+}
+
+enum FileAction {
+    Read,
+    Edit,
+    Create,
+}
+
+async fn choose_sqlite(
+    db: State<'_, Session>,
+    editor: State<'_, EditorState>,
+    action: FileAction,
+) -> Result<Option<String>, String> {
+    let session = Arc::clone(db.inner());
+    let language = prompts::language(editor.persian.load(Ordering::Relaxed));
     background(move || {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("SQLite", &["sqlite", "sqlite3", "db", "db3"])
-            .add_filter("*", &["*"])
-            .pick_file()
-        else {
+        let dialog =
+            rfd::FileDialog::new().add_filter("SQLite", &["sqlite", "sqlite3", "db", "db3"]);
+        let selected = match action {
+            FileAction::Create => dialog
+                .set_title(language.create)
+                .set_file_name("database.sqlite")
+                .save_file(),
+            FileAction::Read => dialog
+                .set_title(language.read)
+                .add_filter("*", &["*"])
+                .pick_file(),
+            FileAction::Edit => dialog
+                .set_title(language.edit)
+                .add_filter("*", &["*"])
+                .pick_file(),
+        };
+        let Some(path) = selected else {
             return Ok(None);
         };
         let name = path
@@ -63,10 +165,37 @@ async fn open_database(db: State<'_, Session>) -> Result<Option<String>, String>
             .ok_or("Invalid database filename")?
             .to_string_lossy()
             .into_owned();
-        session.open_read_only(&path).map_err(|e| e.to_string())?;
+        match action {
+            FileAction::Read => session.open_read_only(&path),
+            FileAction::Edit => session.open_writable(&path),
+            FileAction::Create => session.create_new(&path),
+        }
+        .map_err(|e| e.to_string())?;
         Ok(Some(name))
     })
     .await
+}
+
+#[tauri::command]
+async fn open_database(
+    db: State<'_, Session>,
+    editor: State<'_, EditorState>,
+) -> Result<Option<String>, String> {
+    choose_sqlite(db, editor, FileAction::Read).await
+}
+#[tauri::command]
+async fn open_writable_sqlite(
+    db: State<'_, Session>,
+    editor: State<'_, EditorState>,
+) -> Result<Option<String>, String> {
+    choose_sqlite(db, editor, FileAction::Edit).await
+}
+#[tauri::command]
+async fn create_sqlite(
+    db: State<'_, Session>,
+    editor: State<'_, EditorState>,
+) -> Result<Option<String>, String> {
+    choose_sqlite(db, editor, FileAction::Create).await
 }
 
 fn save_result(path: &Path, result: &QueryResult) -> io::Result<()> {
@@ -146,16 +275,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !std::fs::read_to_string(csv)?.contains("علی رضایی") {
             return Err("CSV mismatch".into());
         }
+        let path = folder.path().join("آزمون.sqlite");
+        db.create_new(&path)?;
+        db.execute("CREATE TABLE notes(text TEXT)")?;
+        db.execute("INSERT INTO notes VALUES('یادداشت')")?;
+        db.commit_transaction()?;
+        db.execute("DELETE FROM notes")?;
+        db.rollback_transaction()?;
+        db.open_read_only(&path)?;
+        if db.execute("SELECT text FROM notes")?.rows
+            != vec![vec![CellValue::Text("یادداشت".into())]]
+            || db.execute("DELETE FROM notes").is_ok()
+        {
+            return Err("SQLite file transaction mismatch".into());
+        }
+        db.reset_demo()?;
         return Ok(());
     }
     tauri::Builder::default()
         .manage(Arc::new(db))
+        .manage(EditorState::default())
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             execute_sql,
             inspect_database,
             reset_demo,
             cancel_query,
             open_database,
+            open_writable_sqlite,
+            create_sqlite,
+            set_dirty,
+            set_language,
+            transaction_active,
+            begin_transaction,
+            commit_transaction,
+            rollback_transaction,
             export_csv
         ])
         .run(tauri::generate_context!())?;

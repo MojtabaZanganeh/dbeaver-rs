@@ -1,10 +1,9 @@
 // CI-only exercise of the actual Tauri executable in its own disposable WebView2 profile.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -17,19 +16,13 @@ const screenshots = resolve('desktop-screenshots');
 await mkdir(screenshots, { recursive: true });
 
 // Scope browser automation to this one executable, with no shared browser data.
-const listener = createServer();
-listener.listen(0, '127.0.0.1');
-await once(listener, 'listening');
-const { port } = listener.address();
-listener.close();
-await once(listener, 'close');
+const port = 9222;
 const app = spawn(exe, [], {
   windowsHide: true,
   stdio: 'inherit',
   env: {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   },
 });
 await once(app, 'spawn');
@@ -52,6 +45,11 @@ async function attach() {
       // The WebView2 process is still starting.
     }
     await wait(300);
+  }
+  if (!websocket) {
+    const diagnostics = 'Get-Process -Id ' + app.pid + ' | Select-Object Name,Responding,MainWindowTitle; ' +
+      'Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object | Select-Object Count';
+    console.error(execFileSync('pwsh', ['-NoProfile', '-Command', diagnostics], { encoding: 'utf8' }));
   }
   assert.ok(websocket, 'WebView2 did not open its test endpoint within 45 seconds.');
   browser = await chromium.connectOverCDP(websocket, { timeout: 15_000 });
@@ -113,6 +111,30 @@ try {
   await expect(rows.locator('.text').first()).toHaveText('سلام 👋');
   await expect(rows.locator('.text').last()).not.toHaveText('NULL');
   await expect(rows.locator('.blob')).toHaveText('00FF');
+  const state = page.locator('#transaction-state');
+  const run = page.locator('#run');
+  const query = async sql => {
+    await editor.fill(sql);
+    await run.click();
+    await expect(run).toBeEnabled();
+    await expect(page.locator('.results [role=alert]')).toHaveCount(0);
+  };
+  await page.locator('#begin-transaction').click();
+  await expect(state).toHaveAttribute('data-active', 'true');
+  await expect(page.locator('#open-database')).toBeDisabled();
+  await query('CREATE TABLE scratch (name TEXT)');
+  await expect(page.locator('.table-name').getByText('scratch', { exact: true })).toBeVisible();
+  await page.locator('#rollback-transaction').click();
+  await expect(state).toHaveAttribute('data-active', 'false');
+  await expect(page.locator('.table-name').getByText('scratch', { exact: true })).toHaveCount(0);
+  await page.locator('#begin-transaction').click();
+  await expect(state).toHaveAttribute('data-active', 'true');
+  await query('CREATE TABLE saved (id INTEGER PRIMARY KEY)');
+  await page.locator('#commit-transaction').click();
+  await expect(state).toHaveAttribute('data-active', 'false');
+  await query('SELECT COUNT(*) FROM saved');
+  await expect(rows.locator('.integer')).toHaveText('0');
+  await expect(page.locator('#open-database')).toBeEnabled();
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

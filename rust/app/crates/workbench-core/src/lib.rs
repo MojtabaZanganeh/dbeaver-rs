@@ -1,5 +1,5 @@
 // Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
-//! Headless workspace with a disposable SQLite demo and read-only file sessions.
+//! Headless SQLite workspace with a disposable demo and explicit file transactions.
 use rusqlite::{Batch, Connection, InterruptHandle, types::ValueRef};
 use rusqlite::{
     OpenFlags,
@@ -7,7 +7,6 @@ use rusqlite::{
     hooks::{AuthAction, AuthContext, Authorization},
     limits::Limit,
 };
-use std::path::Path;
 use std::{
     fmt,
     sync::{
@@ -15,6 +14,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
+};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
 };
 pub use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo};
 
@@ -33,11 +37,21 @@ pub enum DbError {
     SqlTooLarge,
     ResultTooLarge,
     InvalidUtf8,
+    File(io::Error),
+    TransactionActive,
+    NoTransaction,
+    ReadOnly,
+    InvalidDatabase,
 }
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Sqlite(e) => write!(f, "{e}"),
+            Self::File(e) => write!(f, "{e}"),
+            Self::TransactionActive => f.write_str("Commit or roll back the active transaction first."),
+            Self::NoTransaction => f.write_str("There is no active transaction."),
+            Self::ReadOnly => f.write_str("The selected database is read-only."),
+            Self::InvalidDatabase => f.write_str("Select an existing SQLite database file."),
             Self::Busy => f.write_str("A database operation is already running."),
             Self::Poisoned => f.write_str("Database state is unavailable after an internal failure."),
             Self::EmptySql => f.write_str("Enter a SQL statement."),
@@ -55,8 +69,48 @@ impl From<rusqlite::Error> for DbError {
     }
 }
 
+impl From<io::Error> for DbError {
+    fn from(e: io::Error) -> Self {
+        Self::File(e)
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Access {
+    Demo,
+    ReadOnly,
+    Manual,
+}
+
+struct Session {
+    connection: Connection,
+    access: Access,
+    transaction_control: Arc<AtomicBool>,
+}
+
+impl Session {
+    fn new(connection: Connection, access: Access) -> Result<Self, DbError> {
+        let transaction_control = Arc::new(AtomicBool::new(false));
+        restrict_session(&connection, access, Arc::clone(&transaction_control))?;
+        Ok(Self {
+            connection,
+            access,
+            transaction_control,
+        })
+    }
+
+    /// Only these fixed statements may cross the transaction authorizer boundary.
+    /// The session mutex is held throughout, so a user statement cannot overlap.
+    fn control(&self, sql: &'static str) -> Result<(), DbError> {
+        self.transaction_control.store(true, Ordering::SeqCst);
+        let result = self.connection.execute_batch(sql);
+        self.transaction_control.store(false, Ordering::SeqCst);
+        result.map_err(DbError::from)
+    }
+}
+
 pub struct Database {
-    connection: Mutex<Connection>,
+    connection: Mutex<Session>,
     interrupt: Mutex<InterruptHandle>,
     cancelled: Arc<AtomicBool>,
 }
@@ -64,7 +118,7 @@ impl Database {
     /// Disposable preview; never touches an existing user database.
     pub fn demo() -> Result<Self, DbError> {
         let connection = demo_connection()?;
-        let interrupt = connection.get_interrupt_handle();
+        let interrupt = connection.connection.get_interrupt_handle();
         Ok(Self {
             connection: Mutex::new(connection),
             interrupt: Mutex::new(interrupt),
@@ -78,7 +132,8 @@ impl Database {
         if sql.len() > MAX_SQL_BYTES {
             return Err(DbError::SqlTooLarge);
         }
-        let connection = self.try_connection()?;
+        let session = self.try_connection()?;
+        let connection = &session.connection;
         let started = Instant::now();
         self.cancelled.store(false, Ordering::SeqCst);
         let cancelled = Arc::clone(&self.cancelled);
@@ -87,7 +142,7 @@ impl Database {
             Some(move || cancelled.load(Ordering::SeqCst) || started.elapsed() >= timeout),
         );
         // Remove the deadline callback on success, error and interruption.
-        let result = execute_one(&connection, sql, started);
+        let result = execute_one(&session, sql, started);
         connection.progress_handler(0, None::<fn() -> bool>);
         result
     }
@@ -100,7 +155,8 @@ impl Database {
         Ok(())
     }
     pub fn inspect(&self) -> Result<Vec<TableInfo>, DbError> {
-        let connection = self.try_connection()?;
+        let session = self.try_connection()?;
+        let connection = &session.connection;
         let mut statement = connection.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND substr(name, 1, 7) COLLATE NOCASE <> 'sqlite_' ORDER BY name")?;
         let objects = statement
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -130,28 +186,83 @@ impl Database {
         }
         Ok(tables)
     }
+    pub fn transaction_active(&self) -> Result<bool, DbError> {
+        Ok(!self.try_connection()?.connection.is_autocommit())
+    }
+    pub fn begin_transaction(&self) -> Result<(), DbError> {
+        let session = self.try_connection()?;
+        if session.access == Access::ReadOnly {
+            return Err(DbError::ReadOnly);
+        }
+        if !session.connection.is_autocommit() {
+            return Err(DbError::TransactionActive);
+        }
+        session.control("BEGIN DEFERRED")
+    }
+    pub fn commit_transaction(&self) -> Result<(), DbError> {
+        let session = self.try_connection()?;
+        if session.connection.is_autocommit() {
+            return Err(DbError::NoTransaction);
+        }
+        session.control("COMMIT")
+    }
+    pub fn rollback_transaction(&self) -> Result<(), DbError> {
+        let session = self.try_connection()?;
+        if session.connection.is_autocommit() {
+            return Err(DbError::NoTransaction);
+        }
+        session.control("ROLLBACK")
+    }
     pub fn reset_demo(&self) -> Result<(), DbError> {
-        self.replace(demo_connection()?)
+        self.replace(demo_connection)
     }
-    /// Validate a chosen database before discarding the current session.
     pub fn open_read_only(&self, path: &Path) -> Result<(), DbError> {
-        let next = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        next.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
-        restrict_session(&next)?;
-        next.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
-        self.replace(next)
+        self.replace(|| file_session(path, Access::ReadOnly))
     }
-    fn replace(&self, replacement: Connection) -> Result<(), DbError> {
-        let mut connection = self.try_connection()?;
+    /// Open an existing SQLite database. Empty and non-SQLite files are never initialized here.
+    pub fn open_writable(&self, path: &Path) -> Result<(), DbError> {
+        self.replace(|| {
+            if !path.is_file() {
+                return Err(DbError::InvalidDatabase);
+            }
+            let mut file = File::open(path)?;
+            let mut header = [0; 16];
+            if !file.metadata()?.is_file()
+                || file.read_exact(&mut header).is_err()
+                || &header != b"SQLite format 3\0"
+            {
+                return Err(DbError::InvalidDatabase);
+            }
+            file_session(path, Access::Manual)
+        })
+    }
+    /// Exclusive creation fails even if a pre-existing destination has zero bytes.
+    pub fn create_new(&self, path: &Path) -> Result<(), DbError> {
+        self.replace(|| {
+            if path == Path::new(":memory:") {
+                return Err(DbError::InvalidDatabase);
+            }
+            let _new_file = File::create_new(path)?;
+            let next = open_file(path, Access::Manual)?;
+            // Materialize the SQLite header before exposing an empty database to the user.
+            next.execute_batch("PRAGMA user_version = 0")?;
+            Session::new(next, Access::Manual)
+        })
+    }
+    // Hold the existing session across validation and replacement. In particular, never
+    // reserve a new filename if a pending transaction would prevent switching to it.
+    fn replace(&self, open: impl FnOnce() -> Result<Session, DbError>) -> Result<(), DbError> {
+        let mut session = self.try_connection()?;
+        if !session.connection.is_autocommit() {
+            return Err(DbError::TransactionActive);
+        }
+        let replacement = open()?;
         let mut interrupt = self.interrupt.lock().map_err(|_| DbError::Poisoned)?;
-        *interrupt = replacement.get_interrupt_handle();
-        *connection = replacement;
+        *interrupt = replacement.connection.get_interrupt_handle();
+        *session = replacement;
         Ok(())
     }
-    fn try_connection(&self) -> Result<MutexGuard<'_, Connection>, DbError> {
+    fn try_connection(&self) -> Result<MutexGuard<'_, Session>, DbError> {
         match self.connection.try_lock() {
             Ok(c) => Ok(c),
             Err(TryLockError::WouldBlock) => Err(DbError::Busy),
@@ -159,11 +270,8 @@ impl Database {
         }
     }
 }
-fn execute_one(
-    connection: &Connection,
-    sql: &str,
-    started: Instant,
-) -> Result<QueryResult, DbError> {
+fn execute_one(session: &Session, sql: &str, started: Instant) -> Result<QueryResult, DbError> {
+    let connection = &session.connection;
     let mut batch = Batch::new(connection, sql);
     let mut statement = batch.next()?.ok_or(DbError::EmptySql)?;
     // Validate the tail before executing: a second statement must never be silently discarded.
@@ -183,32 +291,42 @@ fn execute_one(
         truncated: false,
     };
     let changes_before = connection.total_changes();
-    if result.columns.is_empty() {
-        statement.execute([])?;
+    // sqlite3_stmt_readonly classifies DDL and writes even through comments or WITH.
+    // Explicit transaction SQL on manual sessions is rejected by the authorizer.
+    let write = !statement.readonly();
+    let manual_write = session.access == Access::Manual && write;
+    let started_here = manual_write && connection.is_autocommit();
+    if started_here {
+        session.control("BEGIN DEFERRED")?;
+    }
+    // SQLite applies RETURNING writes before emitting the first row. The savepoint
+    // also protects earlier manual edits when a subsequent statement fails partway.
+    let savepoint = write && (manual_write || !result.columns.is_empty());
+    if savepoint && let Err(error) = session.control("SAVEPOINT workbench_result") {
+        if started_here && !connection.is_autocommit() {
+            session.control("ROLLBACK")?;
+        }
+        return Err(error);
+    }
+    let operation = if result.columns.is_empty() {
+        statement.execute([]).map(|_| ()).map_err(DbError::from)
     } else {
-        // SQLite can apply a RETURNING write on its first step. Keep it reversible
-        // until all cell conversions and bounds checks have succeeded.
-        let needs_savepoint = !statement.readonly();
-        if needs_savepoint {
-            connection.execute_batch("SAVEPOINT workbench_result")?;
-        }
-        let read = collect_rows(&mut statement, &mut result);
-        drop(statement);
-        if needs_savepoint {
-            connection.progress_handler(0, None::<fn() -> bool>);
-            let finish = read.and_then(|()| {
-                connection
-                    .execute_batch("RELEASE workbench_result")
-                    .map_err(DbError::from)
-            });
-            if finish.is_err() && !connection.is_autocommit() {
-                connection
-                    .execute_batch("ROLLBACK TO workbench_result; RELEASE workbench_result")?;
+        collect_rows(&mut statement, &mut result)
+    };
+    drop(statement);
+    if savepoint {
+        connection.progress_handler(0, None::<fn() -> bool>);
+        let finish = operation.and_then(|()| session.control("RELEASE workbench_result"));
+        if finish.is_err() && !connection.is_autocommit() {
+            if started_here {
+                session.control("ROLLBACK")?;
+            } else {
+                session.control("ROLLBACK TO workbench_result; RELEASE workbench_result")?;
             }
-            finish?;
-        } else {
-            read?;
         }
+        finish?;
+    } else {
+        operation?;
     }
     result.rows_affected = connection.total_changes().saturating_sub(changes_before);
     result.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -274,12 +392,62 @@ fn cell_value(value: ValueRef<'_>) -> Result<(CellValue, usize), DbError> {
     };
     Ok((cell, size))
 }
-fn restrict_session(connection: &Connection) -> Result<(), DbError> {
-    // Prevent SQL from opening additional files behind the native file picker.
+fn restrict_session(
+    connection: &Connection,
+    access: Access,
+    control: Arc<AtomicBool>,
+) -> Result<(), DbError> {
     connection.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, 16 * 1024 * 1024)?;
-    connection.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+    connection.authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
         AuthAction::Attach { .. } | AuthAction::Detach { .. } => Authorization::Deny,
+        AuthAction::Transaction { .. } | AuthAction::Savepoint { .. }
+            if access != Access::Demo && !control.load(Ordering::SeqCst) =>
+        {
+            Authorization::Deny
+        }
+        // Some pragmas take effect during statement preparation, before a write
+        // transaction can be started. Only permit metadata reads on real files.
+        AuthAction::Pragma {
+            pragma_name,
+            pragma_value,
+        } if access != Access::Demo => {
+            let metadata = [
+                "table_info",
+                "table_xinfo",
+                "table_list",
+                "index_info",
+                "index_xinfo",
+                "index_list",
+                "foreign_key_list",
+                "foreign_key_check",
+                "integrity_check",
+                "quick_check",
+            ];
+            let settings = [
+                "database_list",
+                "query_only",
+                "trusted_schema",
+                "user_version",
+                "application_id",
+                "schema_version",
+                "foreign_keys",
+                "journal_mode",
+                "page_count",
+                "page_size",
+                "encoding",
+                "data_version",
+                "compile_options",
+            ];
+            if metadata.iter().any(|n| pragma_name.eq_ignore_ascii_case(n))
+                || (pragma_value.is_none()
+                    && settings.iter().any(|n| pragma_name.eq_ignore_ascii_case(n)))
+            {
+                Authorization::Allow
+            } else {
+                Authorization::Deny
+            }
+        }
         AuthAction::Pragma {
             pragma_name,
             pragma_value: Some(_),
@@ -299,12 +467,45 @@ fn restrict_session(connection: &Connection) -> Result<(), DbError> {
     }));
     Ok(())
 }
-fn demo_connection() -> Result<Connection, DbError> {
+fn open_file(path: &Path, access: Access) -> Result<Connection, DbError> {
+    // A literal :memory: or an empty path has special SQLite semantics. The chosen
+    // target must name an actual file and opening it must never imply CREATE.
+    if !path.is_file() || path == Path::new(":memory:") {
+        return Err(DbError::InvalidDatabase);
+    }
+    let flags = if access == Access::ReadOnly {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
+    let next = Connection::open_with_flags(
+        path,
+        flags | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    if access == Access::Manual && next.is_readonly(rusqlite::MAIN_DB)? {
+        return Err(DbError::ReadOnly);
+    }
+    next.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    next.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
+    if access == Access::ReadOnly {
+        next.execute_batch("PRAGMA query_only=ON")?;
+    }
+    Ok(next)
+}
+fn file_session(path: &Path, access: Access) -> Result<Session, DbError> {
+    let session = Session::new(open_file(path, access)?, access)?;
+    session
+        .connection
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+    Ok(session)
+}
+fn demo_connection() -> Result<Session, DbError> {
     let connection = Connection::open_in_memory()?;
     connection.execute_batch(include_str!("demo.sql"))?;
-    restrict_session(&connection)?;
-    Ok(connection)
+    Session::new(connection, Access::Demo)
 }
+#[cfg(test)]
+mod transaction_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

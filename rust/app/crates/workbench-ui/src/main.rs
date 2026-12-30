@@ -9,7 +9,7 @@ mod syntax;
 use crate::{
     grid::Results,
     messages as m,
-    state::{Job, Workspace},
+    state::{ConnectionAction, Job, Transaction, Workspace},
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -26,6 +26,10 @@ fn Icon(name: &'static str) -> impl IntoView {
         "database" => {
             "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"
         }
+        "confirm" => "m4 12 5 5L20 6",
+        "undo" => "M9 5 3 11l6 6m-6-6h10a7 7 0 0 1 7 7",
+        "write" => "M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z",
+        "down" => "m5 9 7 7 7-7",
         "file" => "M3 19V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v3M3 19l3-8h16l-3 8H3Z",
         "sun" => {
             "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
@@ -62,8 +66,8 @@ fn App() -> impl IntoView {
                 <div class="brand" dir="ltr"><span class="mark"><Icon name="database" /></span><strong>"DBeaver"</strong><span class="rs">"RS"</span></div>
                 <span class="workspace">{s.tr(m::WORKSPACE)}</span>
                 <div class="header-tools">
-                    <button class="open" title=s.tr(m::OPEN_HINT) disabled=move || s.locked() on:click=move |_|s.change_database(true)><Icon name="file" />{s.tr(m::OPEN)}</button>
-                    <button id="language" class="subtle lang" on:click=move |_| {s.fa.update(|v|*v=!*v);s.apply_preferences();}><Icon name="language" />{move ||if s.fa.get(){"English"}else{"فارسی"}}</button>
+                    <DatabasePicker s=s />
+                    <button id="language" class="subtle lang" on:click=move |_| {s.fa.update(|v|*v=!*v);s.apply_preferences();s.sync_language();}><Icon name="language" />{move ||if s.fa.get(){"English"}else{"فارسی"}}</button>
                     <button id="theme" class="icon-btn" aria-label=move ||s.label(if s.dark.get(){m::LIGHT}else{m::DARK}) title=move ||s.label(if s.dark.get(){m::LIGHT}else{m::DARK}) on:click=move |_| {s.dark.update(|v|*v=!*v);s.apply_preferences();}>
                         {move ||if s.dark.get(){view!{<Icon name="sun" />}}else{view!{<Icon name="moon" />}}}
                     </button>
@@ -79,9 +83,9 @@ fn App() -> impl IntoView {
                 </main>
             </div>
             <footer role="status">
-                <span class="status" class:busy=move ||s.locked() class:error=move ||s.error().is_some() || s.alert.with(Option::is_some)><i></i>{move ||s.label(if s.locked(){m::BUSY}else if s.error().is_some() || s.alert.with(Option::is_some){m::ERROR}else if s.exported.get(){m::EXPORTED}else{m::READY})}</span>
+                <span class="status" class:busy=move ||s.locked() class:error=move ||s.error().is_some() || s.alert.with(Option::is_some)><i></i>{move ||s.label(if s.locked(){m::BUSY}else if s.error().is_some() || s.alert.with(Option::is_some){m::ERROR}else if s.exported.get(){m::EXPORTED}else{s.notice.get().unwrap_or(m::READY)})}</span>
                 <span class="footer-source"><bdi>{move ||s.name()}</bdi></span>
-                <span class="foot-mode">{move ||s.label(if s.file(){m::READ_ONLY}else{m::IN_MEMORY})}</span>
+                <span id="connection-mode" class="foot-mode" data-mode=move ||if s.writable.get(){"writable"}else if s.file(){"readonly"}else{"demo"}>{move ||s.label(s.mode())}</span>
                 <span class="end" dir="ltr">"SQLite  ·  UTF-8"</span>
             </footer>
         </div>
@@ -112,8 +116,8 @@ fn Navigator(s: Workspace) -> impl IntoView {
                     (groups,empty)
                 }}
             </div>
-            <div class="db-note"><div><Icon name="info" /><span>{move ||s.label(if s.file(){m::FILE_NOTE}else{m::DEMO_NOTE})}</span></div>
-                <button disabled=move ||s.locked() on:click=move |_|s.change_database(false)><Icon name="refresh" />{move ||s.label(if s.file(){m::TO_DEMO}else{m::RESET})}</button>
+            <div class="db-note"><div><Icon name="info" /><span>{move ||s.label(if s.transaction.get()==Some(true){m::SWITCH_LOCK}else if s.writable.get(){m::WRITABLE_NOTE}else if s.file(){m::FILE_NOTE}else{m::DEMO_NOTE})}</span></div>
+                <button id="reset-demo" disabled=move ||s.switch_locked() on:click=move |_|s.change_database(ConnectionAction::Sample)><Icon name="refresh" />{move ||s.label(if s.file(){m::TO_DEMO}else{m::RESET})}</button>
             </div>
         </aside>
     }
@@ -170,9 +174,10 @@ fn Tabs(s: Workspace) -> impl IntoView {
 fn Editor(s: Workspace) -> impl IntoView {
     view! {
         <section class="editor" aria-label=s.tr(m::EDITOR)>
-            <div class="tools">
+            <div class="tools" class:in-transaction=move ||s.transaction.get()==Some(true)>
                 <div class="pill"><Icon name="database" /><bdi>{move ||s.name()}</bdi></div>
-                <span class="mode">{move ||s.label(if s.file(){m::READ_ONLY}else{m::IN_MEMORY})}</span>
+                <span class="mode" class:writable=move ||s.writable.get()>{move ||s.label(s.mode())}</span>
+                <TransactionTools s=s />
                 <button id="run" class="run" class:cancel=move ||s.busy.get()==Some(Job::Query) title=move ||s.label(if s.busy.get()==Some(Job::Query){m::CANCEL}else{m::RUN_HINT})
                     disabled=move ||s.busy.get()!=Some(Job::Query) && (s.locked()||s.draft.with(|draft|draft.trim().is_empty()))
                     on:click=move |_|if s.busy.get_untracked()==Some(Job::Query){s.cancel();}else{s.run(true);}>
@@ -200,5 +205,56 @@ fn Editor(s: Workspace) -> impl IntoView {
             </div>
             <div class="editor-hint"><span>{s.tr(m::TIP)}</span><span>{move ||s.draft.with(|text|text.bytes().filter(|b|*b==b'\n').count()+1)}" "{s.tr(m::LINES)}</span></div>
         </section>
+    }
+}
+
+#[component]
+fn DatabasePicker(s: Workspace) -> impl IntoView {
+    let expanded = RwSignal::new(false);
+    let choose = move |action| {
+        expanded.set(false);
+        s.change_database(action);
+    };
+    view! {
+        <div class="db-picker" on:keydown=move |ev: web_sys::KeyboardEvent| {
+            if ev.key()=="Escape" {expanded.set(false);}
+        }>
+            <button class="open" id="open-database" title=move ||s.label(if s.transaction.get()==Some(true){m::SWITCH_LOCK}else{m::OPEN_HINT})
+                disabled=move ||s.switch_locked() on:click=move |_|choose(ConnectionAction::Open)><Icon name="file" />{s.tr(m::OPEN)}</button>
+            <button id="database-actions" class="more-files" aria-label=s.tr(m::MORE_DATABASES) title=s.tr(m::MORE_DATABASES)
+                aria-expanded=move ||expanded.get().to_string() aria-controls="database-options"
+                disabled=move ||s.switch_locked() on:click=move |_|expanded.update(|show|*show=!*show)><Icon name="down" /></button>
+            <div class="db-dismiss" hidden=move ||!expanded.get() on:click=move |_|expanded.set(false)></div>
+            <div id="database-options" class="db-options" role="group" aria-label=s.tr(m::MORE_DATABASES) hidden=move ||!expanded.get()>
+                <button id="create-sqlite" disabled=move ||s.switch_locked() on:click=move |_|choose(ConnectionAction::Create)>
+                    <Icon name="add" /><span><strong>{s.tr(m::CREATE_FILE)}</strong><small>{s.tr(m::CREATE_NOTE)}</small></span>
+                </button>
+                <button id="open-writable" disabled=move ||s.switch_locked() on:click=move |_|choose(ConnectionAction::Edit)>
+                    <Icon name="write" /><span><strong>{s.tr(m::EDIT_FILE)}</strong><small>{s.tr(m::EDIT_NOTE)}</small></span>
+                </button>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn TransactionTools(s: Workspace) -> impl IntoView {
+    view! {
+        <div id="transaction-state" data-active=move ||match s.transaction.get(){Some(true)=>"true",Some(false)=>"false",None=>"unknown"}>
+            <button id="begin-transaction" class="subtle" hidden=move ||s.transaction.get()!=Some(false) || (s.file() && !s.writable.get())
+                disabled=move ||s.locked() title=s.tr(m::BEGIN_HINT) on:click=move |_|s.transact(Transaction::Begin)>{s.tr(m::BEGIN)}</button>
+            <button class="subtle" hidden=move ||s.transaction.get().is_some() disabled=move ||s.locked() on:click=move |_|s.refresh()>
+                <Icon name="refresh" />{s.tr(m::UNKNOWN_TRANSACTION)}
+            </button>
+            <div class="active-transaction" hidden=move ||s.transaction.get()!=Some(true)>
+                <span role="status" class="tx-status" title=s.tr(m::SWITCH_LOCK)><i></i>{s.tr(m::OPEN_TRANSACTION)}</span>
+                <button id="commit-transaction" class="subtle" title=s.tr(m::COMMIT_HINT) disabled=move ||s.locked() on:click=move |_|s.transact(Transaction::Commit)>
+                    <Icon name="confirm" />{s.tr(m::COMMIT)}
+                </button>
+                <button id="rollback-transaction" class="subtle" title=s.tr(m::ROLLBACK_HINT) disabled=move ||s.locked() on:click=move |_|s.transact(Transaction::Rollback)>
+                    <Icon name="undo" />{s.tr(m::ROLLBACK)}
+                </button>
+            </div>
+        </div>
     }
 }
