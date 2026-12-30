@@ -175,6 +175,28 @@ jobs:
       - name: Install the locked UI test dependencies
         working-directory: rust/design
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Ensure the hosted runner has the WebView2 runtime
+        shell: pwsh
+        run: |
+          function Get-WebViewVersion {
+            $key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+            foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\Software') {
+              $pv = Get-ItemPropertyValue -LiteralPath (Join-Path $root $key) -Name pv -ErrorAction SilentlyContinue
+              if ($pv -and [version]$pv -gt [version]'0.0.0.0') { return $pv }
+            }
+          }
+          if (-not (Get-WebViewVersion)) {
+            Write-Host 'WebView2 is missing. Installing the signed Microsoft runtime on this runner.'
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'Invalid WebView2 bootstrapper signature'
+            }
+            $installer = Start-Process -FilePath $setup -ArgumentList '/silent','/install' -WindowStyle Hidden -Wait -PassThru
+            if (-not (Get-WebViewVersion)) { throw "WebView2 unavailable after installer exit $($installer.ExitCode)" }
+          }
+          Write-Host "WebView2 runtime: $(Get-WebViewVersion)"
       - name: Launch the built desktop and exercise SQLite in English and Persian
         run: node rust/ci/desktop-ui.mjs desktop-binary/dbeaver-rs.exe
       - name: Upload real desktop screenshots

@@ -29,7 +29,7 @@ const app = spawn(exe, [], {
   env: {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   },
 });
 await once(app, 'spawn');
@@ -39,17 +39,22 @@ let page;
 async function attach() {
   const endpoint = 'http://127.0.0.1:' + port;
   const deadline = Date.now() + 45_000;
+  let websocket;
   while (Date.now() < deadline) {
     assert.equal(app.exitCode, null, 'The desktop exited before presenting its WebView2 window.');
     try {
       const response = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1000) });
-      if (response.ok) break;
+      if (response.ok) {
+        websocket = (await response.json()).webSocketDebuggerUrl;
+        if (websocket) break;
+      }
     } catch {
       // The WebView2 process is still starting.
     }
     await wait(300);
   }
-  browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
+  assert.ok(websocket, 'WebView2 did not open its test endpoint within 45 seconds.');
+  browser = await chromium.connectOverCDP(websocket, { timeout: 15_000 });
   for (let i = 0; i < 150; i++) {
     const candidate = browser.contexts().flatMap(context => context.pages())
       .find(p => /^https?:\/\/tauri\.localhost(?:\/|$)/.test(p.url()));
@@ -65,6 +70,8 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
+  // Subscribe before reloading so a failed WASM startup is visible in the job log.
+  await page.reload({ waitUntil: 'domcontentloaded' });
   const html = page.locator('html');
   const editor = page.locator('#sql-editor');
   const rows = page.locator('#result-grid tbody tr');
