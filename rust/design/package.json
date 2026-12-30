@@ -1,0 +1,17 @@
+{
+  "name": "dbeaver-rust-design-preview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser checks for the interactive HTML design concept; not a Rust application build.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:list": "playwright test --list"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  },
+  "engines": {
+    "node": ">=24.18.0 <25"
+  }
+}

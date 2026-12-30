@@ -64,3 +64,9 @@ $RECYCLE.BIN/
 # Mac crap
 .DS_Store
 test/**/workspace/
+
+/reference/
+/rust/app/dist/
+/rust/design/node_modules/
+/rust/design/test-results/
+/rust/design/playwright-report/
