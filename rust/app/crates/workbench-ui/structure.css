@@ -38,8 +38,11 @@
 .structure-indexes ol {padding:0;margin:10px 0 0;display:flex;gap:6px;flex-wrap:wrap}
 .structure-indexes li {gap:8px;background:var(--rail);border-radius:6px;padding:5px 9px;max-width:100%}
 .structure-indexes li span {font:11px var(--mono);color:var(--muted)}
-.structure-indexes summary {cursor:pointer;font-size:12px;color:var(--blue);margin-top:12px}
+.structure-indexes summary,.structure-constraints summary {cursor:pointer;font-size:12px;color:var(--blue);margin-top:12px}
 .structure-indexes pre {margin-top:8px}
+.structure-constraints {padding:0 20px 16px}
+.structure-constraints:empty {display:none}
+.structure-constraints pre {font:13px/1.65 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:650px) {
   .structure-tabs button {padding:8px}
   #structure-content :is(td,th) {padding:7px 9px}

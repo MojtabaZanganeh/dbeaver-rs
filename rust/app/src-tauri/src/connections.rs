@@ -44,9 +44,7 @@ impl Connections {
     pub fn structure(&self, name: &str) -> Result<TableStructure, String> {
         match &*self.current()? {
             Engine::Sqlite(db) => db.structure(name).map_err(|e| e.to_string()),
-            Engine::Postgres(_) => {
-                Err("Detailed structure is currently available for SQLite.".into())
-            }
+            Engine::Postgres(db) => db.structure(name).map_err(|e| e.to_string()),
         }
     }
     pub fn transaction_active(&self) -> Result<bool, String> {

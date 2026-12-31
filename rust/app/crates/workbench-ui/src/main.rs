@@ -160,12 +160,13 @@ fn ObjectNode(s: Workspace, table: TableInfo) -> impl IntoView {
     };
     let name = table.name.clone();
     let structure_name = table.name.clone();
+    let full_name = table.name.clone();
     view! {
         <div class="object">
             <div class="object-line">
                 <button class="icon-btn expand" aria-expanded=move ||expanded.get().to_string() aria-label=s.tr(m::SHOW_COLUMNS) title=s.tr(m::SHOW_COLUMNS) on:click=move |_|expanded.update(|v|*v=!*v)><Icon name="next" /></button>
-                <button class="table-name" title=s.tr(m::PREVIEW) disabled=move ||s.locked() on:click=move |_|s.preview(name.clone())><Icon name=icon /><bdi dir="ltr">{table.name}</bdi></button>
-                <button class="icon-btn show-structure" aria-label=s.tr(m::STRUCTURE) title=s.tr(m::STRUCTURE) hidden=move ||s.postgres.get() disabled=move ||s.locked() on:click=move |_|structure::open(s,structure_name.clone())><Icon name="details" /></button>
+                <button class="table-name" title=s.tr(m::PREVIEW) disabled=move ||s.locked() on:click=move |_|s.preview(name.clone())><Icon name=icon /><bdi dir="ltr" title=full_name>{table.name}</bdi></button>
+                <button class="icon-btn show-structure" aria-label=s.tr(m::STRUCTURE) title=s.tr(m::STRUCTURE) disabled=move ||s.locked() on:click=move |_|structure::open(s,structure_name.clone())><Icon name="details" /></button>
             </div>
             <div class="columns" hidden=move ||!expanded.get()>
                 {table.columns.into_iter().map(|c|view!{<div class="field">{c.primary_key.then(||view!{<Icon name="key" />})}<bdi dir="ltr">{c.name}</bdi><small dir="ltr">{c.data_type}</small></div>}).collect_view()}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -10,6 +10,9 @@ import { setTimeout as wait } from 'node:timers/promises';
 const require = createRequire(new URL('../design/package.json', import.meta.url));
 const { chromium, expect } = require('@playwright/test');
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run this check on a hosted Actions runner.');
+for (const key of ['CI_PG_BIN', 'CI_PG_HOST', 'CI_PG_PORT', 'CI_PG_DATABASE', 'CI_PG_USER', 'CI_PG_PASSWORD']) {
+  assert.ok(process.env[key], 'The disposable PostgreSQL fixture must set ' + key + '.');
+}
 const exe = resolve(process.argv[2]);
 const profile = await mkdtemp(join(process.env.RUNNER_TEMP, 'rs-webview-'));
 const screenshots = resolve('desktop-screenshots');
@@ -70,6 +73,37 @@ try {
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
   // Subscribe before reloading so a failed WASM startup is visible in the job log.
   await page.reload({ waitUntil: 'domcontentloaded' });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const renderedFonts = [];
+  const expectPersianFont = async (selector, source) => {
+    await expect(page.locator(selector).first()).toBeVisible();
+    await page.evaluate(async () => {
+      await document.fonts.load('13px Vazirmatn', 'شناسه سفارش');
+      await document.fonts.ready;
+    });
+    const { root } = await cdp.send('DOM.getDocument');
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+    assert.ok(nodeId, 'The mixed Persian identifier must exist in the rendered document.');
+    let fonts;
+    // Computed font-family and FontFaceSet only prove availability. CDP reports
+    // the fonts that supplied actual glyphs for this visible identifier.
+    try {
+      await expect.poll(async () => {
+        ({ fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId }));
+        return fonts.some(font => font.familyName === 'Vazirmatn' && font.isCustomFont && font.glyphCount > 0);
+      }, { message: 'Vazirmatn must supply rendered Persian identifier glyphs.' }).toBe(true);
+    } finally {
+      renderedFonts.push({
+        source, selector,
+        language: await page.locator('html').getAttribute('lang'),
+        theme: await page.locator('html').getAttribute('data-theme'),
+        fonts,
+      });
+      await writeFile(join(screenshots, 'rendered-fonts.json'), JSON.stringify(renderedFonts, null, 2) + '\n');
+    }
+  };
   const html = page.locator('html');
   const editor = page.locator('#sql-editor');
   const rows = page.locator('#result-grid tbody tr');
@@ -171,6 +205,7 @@ try {
   const query = async sql => {
     await editor.fill(sql);
     await run.click();
+    await expect(run).not.toHaveClass(/\bcancel\b/);
     await expect(run).toBeEnabled();
     await expect(page.locator('.results [role=alert]')).toHaveCount(0);
   };
@@ -193,6 +228,8 @@ try {
     await expect(structure.locator('#structure-title bdi')).toHaveCSS('direction', 'ltr');
     await expect(structureContent.locator('tbody th bdi').first()).toHaveCSS('direction', 'ltr');
     await expect(editor).toHaveCSS('direction', 'ltr');
+    await expectPersianFont('#structure-content tbody th bdi', 'sqlite-column');
+    await expectPersianFont('#structure-title bdi', 'sqlite-title');
     await page.screenshot({ path: join(screenshots, 'structure-' + language + '-' + theme + '.png'), animations: 'disabled' });
   }
   await page.locator('#structure-close').click();
@@ -208,6 +245,145 @@ try {
   await query('SELECT COUNT(*) FROM saved');
   await expect(rows.locator('.integer')).toHaveText('0');
   await expect(page.locator('#open-database')).toBeEnabled();
+
+  // Keep the SQLite checks above intact, then switch through the actual desktop
+  // dialog to a separate, disposable PostgreSQL server created by this CI job.
+  if (await html.getAttribute('lang') !== 'en') await page.locator('#language').click();
+  if (await html.getAttribute('data-theme') !== 'dark') await page.locator('#theme').click();
+  await page.locator('#database-actions').click();
+  await page.locator('#open-postgres').click();
+  await page.locator('#pg-host').fill(process.env.CI_PG_HOST);
+  await page.locator('#pg-port').fill(process.env.CI_PG_PORT);
+  await page.locator('#pg-database').fill(process.env.CI_PG_DATABASE);
+  await page.locator('#pg-user').fill(process.env.CI_PG_USER);
+  await page.locator('#pg-password').fill(process.env.CI_PG_PASSWORD);
+  await page.locator('#pg-loopback').check();
+  const discardPrompt = page.waitForEvent('dialog');
+  await Promise.all([
+    page.locator('#pg-connect').click(),
+    (async () => {
+      const dialog = await discardPrompt;
+      assert.equal(dialog.type(), 'confirm');
+      assert.equal(dialog.message(), 'Connecting will discard changes to the sample database. Continue?');
+      await dialog.accept();
+    })(),
+  ]);
+  await expect(page.locator('#postgres-dialog')).toBeHidden();
+  await expect(page.locator('#pg-password')).toHaveValue('');
+  await expect(page.locator('#connection-engine')).toHaveText('PostgreSQL');
+  await expect(page.locator('#connection-mode')).toHaveAttribute('data-mode', 'readonly');
+  await expect(page.locator('#transaction-state')).toBeHidden();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(process.env.CI_PG_DATABASE);
+  await expect(rows.first()).toContainText(process.env.CI_PG_USER);
+  await expect(page.locator('#database-actions')).toBeEnabled();
+  await page.locator('.table-name').getByText('ci_accounts', { exact: true }).click();
+  await expect(editor).toHaveValue('SELECT *\nFROM "ci_accounts"\nLIMIT 100;');
+  await expect(rows).toHaveCount(2);
+  const exactAccount = rows.filter({ has: page.getByText('9223372036854775807', { exact: true }) });
+  await expect(exactAccount.locator('td')).toHaveText([
+    '9223372036854775807', 'تهران', '12345678901234567890123456789.123456789',
+    'سلام 👋', 'NULL', 'Empty string', '00FF',
+  ]);
+  await expect(exactAccount.locator('.integer')).toHaveText('9223372036854775807');
+  await expect(exactAccount.locator('.real')).toHaveText('12345678901234567890123456789.123456789');
+  await expect(exactAccount.locator('.null')).toHaveText('NULL');
+  await expect(exactAccount.locator('.blob')).toHaveText('00FF');
+  const emptyAccount = rows.filter({ has: page.getByText('Synthetic account', { exact: true }) });
+  await expect(emptyAccount.locator('.blob')).toHaveText('Empty blob');
+  await expect(page.locator('.results [role=alert]')).toHaveCount(0);
+  await page.screenshot({ path: join(screenshots, 'postgres-exact-preview.png'), animations: 'disabled' });
+
+  for (const [language, theme] of [['fa', 'dark'], ['fa', 'light'], ['en', 'dark'], ['en', 'light']]) {
+    if (await html.getAttribute('lang') !== language) await page.locator('#language').click();
+    if (await html.getAttribute('data-theme') !== theme) await page.locator('#theme').click();
+    await showStructure(mixedTable).click();
+    await expect(structureContent.locator('tbody th').first()).toHaveText('شناسه id');
+    await expect(structureContent.locator('tbody tr')).toHaveCount(5);
+    await expect(structureContent).toContainText('numeric(38,9)');
+    await expect(structureContent).toContainText("'یادداشت'::text");
+    await expect(html).toHaveAttribute('lang', language);
+    await expect(html).toHaveAttribute('dir', language === 'fa' ? 'rtl' : 'ltr');
+    await expect(html).toHaveAttribute('data-theme', theme);
+    await expect(structure.locator('#structure-title bdi')).toHaveCSS('direction', 'ltr');
+    await expect(structureContent.locator('tbody th bdi').first()).toHaveCSS('direction', 'ltr');
+    await expect(editor).toHaveCSS('direction', 'ltr');
+    await expectPersianFont('#structure-content tbody th bdi', 'postgres-column');
+    await expectPersianFont('#structure-title bdi', 'postgres-title');
+    await page.screenshot({ path: join(screenshots, 'postgres-structure-' + language + '-' + theme + '.png'), animations: 'disabled' });
+    await page.locator('#structure-close').click();
+  }
+  await showStructure(mixedTable).click();
+  await page.locator('#structure-indexes').click();
+  const expressionIndex = structureContent.locator('article').filter({
+    has: page.getByText('ci_orders_note_idx', { exact: true }),
+  });
+  await expect(expressionIndex.locator('ol li')).toHaveCount(1);
+  await expect(expressionIndex.locator('ol li')).toContainText('Expression');
+  await expect(expressionIndex.locator('ol li')).toContainText('DESC');
+  await expect(expressionIndex.locator('.structure-index-title')).toContainText('Partial');
+  await expressionIndex.locator('summary').click();
+  await expect(expressionIndex.locator('pre')).toContainText('lower("توضیح note") DESC');
+  await expect(expressionIndex.locator('pre')).toContainText('INCLUDE (region)');
+  await expect(expressionIndex.locator('pre')).toContainText(/WHERE.*amount/);
+  await page.screenshot({ path: join(screenshots, 'postgres-expression-index.png'), animations: 'disabled' });
+  await page.locator('#structure-keys').click();
+  const foreignKeys = structureContent.locator('tbody tr');
+  await expect(foreignKeys).toHaveCount(2);
+  await expect(foreignKeys.nth(0).locator('td')).toHaveText([
+    'account_id', 'public.ci_accounts (account_id)', 'CASCADE', 'RESTRICT',
+  ]);
+  await expect(foreignKeys.nth(1).locator('td')).toHaveText([
+    'region', 'public.ci_accounts (region)', 'CASCADE', 'RESTRICT',
+  ]);
+  const keyPositions = await foreignKeys.locator('th').allTextContents();
+  assert.match(keyPositions[0], /^\d+ \/ 1$/);
+  assert.equal(keyPositions[1], keyPositions[0].replace(/1$/, '2'));
+  await page.screenshot({ path: join(screenshots, 'postgres-composite-foreign-key.png'), animations: 'disabled' });
+  await page.locator('#structure-ddl').click();
+  await expect(structureContent).toHaveText('No SQL definition available');
+  await page.locator('#structure-close').click();
+
+  await query('SELECT last_value, is_called::int AS calls FROM ci_sequence');
+  await expect(rows.locator('.integer')).toHaveText(['1', '0']);
+  await editor.fill("SELECT nextval('ci_sequence')");
+  await run.click();
+  await expect(page.locator('.results [role=alert]')).toContainText('PostgreSQL 25006:');
+  await expect(page.locator('.results [role=alert]')).toContainText(/nextval.*read-only transaction/);
+  await expect(run).toBeEnabled();
+  await query('SELECT last_value, is_called::int AS calls FROM ci_sequence');
+  await expect(rows.locator('.integer')).toHaveText(['1', '0']);
+
+  await editor.fill('SELECT pg_sleep(20)');
+  await run.click();
+  await expect(run).toHaveClass(/\bcancel\b/);
+  await expect(page.locator('.results')).toHaveAttribute('aria-busy', 'true');
+  // Observe the real server wait before clicking Cancel so cancellation cannot
+  // pass by only interrupting a queued frontend task or the connection setup.
+  const serverSleeping = () => execFileSync(join(process.env.CI_PG_BIN, 'psql.exe'), [
+    '--no-psqlrc', '--no-password', '--no-align', '--tuples-only', '--set', 'ON_ERROR_STOP=1',
+    '--command', "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE usename = current_user AND datname = current_database() AND state = 'active' AND wait_event = 'PgSleep'",
+  ], {
+    encoding: 'utf8', windowsHide: true, timeout: 5000,
+    env: {
+      ...process.env,
+      PGHOST: process.env.CI_PG_HOST, PGPORT: process.env.CI_PG_PORT,
+      PGDATABASE: process.env.CI_PG_DATABASE, PGUSER: process.env.CI_PG_USER,
+      PGPASSWORD: process.env.CI_PG_PASSWORD, PGCONNECT_TIMEOUT: '2',
+      PGOPTIONS: '-c statement_timeout=2000',
+    },
+  }).trim();
+  await expect.poll(serverSleeping, { timeout: 10_000, message: 'The real PostgreSQL query must reach pg_sleep.' }).toBe('1');
+  const cancellingAt = Date.now();
+  await run.click();
+  await expect(page.locator('.results [role=alert]')).toContainText(/cancelled/, { timeout: 8000 });
+  assert.ok(Date.now() - cancellingAt < 8000, 'Cancel must finish before pg_sleep or the server deadline.');
+  await expect(run).not.toHaveClass(/\bcancel\b/);
+  await expect(run).toBeEnabled();
+  await expect.poll(serverSleeping).toBe('0');
+  await query('SELECT 42 AS recovered');
+  await expect(rows.locator('.integer')).toHaveText('42');
+  await expect(page.locator('#connection-engine')).toHaveText('PostgreSQL');
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

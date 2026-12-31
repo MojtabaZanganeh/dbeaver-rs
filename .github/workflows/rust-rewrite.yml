@@ -247,13 +247,23 @@ jobs:
             if (-not (Get-WebViewVersion)) { throw "WebView2 unavailable after installer exit $($installer.ExitCode)" }
           }
           Write-Host "WebView2 runtime: $(Get-WebViewVersion)"
-      - name: Launch the built desktop and exercise SQLite in English and Persian
+      - name: Start a disposable PostgreSQL 17 fixture on loopback
+        shell: pwsh
+        run: ./rust/ci/postgres-fixture.ps1
+      - name: Launch the built desktop and exercise SQLite and PostgreSQL in English and Persian
         run: node rust/ci/desktop-ui.mjs desktop-binary/dbeaver-rs.exe
-      - name: Upload real desktop screenshots
+      - name: Stop the disposable PostgreSQL fixture
+        if: always()
+        shell: pwsh
+        run: ./rust/ci/postgres-fixture.ps1 -Stop
+      - name: Upload desktop screenshots, rendered fonts and PostgreSQL log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dbeaver-rs-webview2
-          path: desktop-screenshots/*.png
+          path: |
+            desktop-screenshots/*.png
+            desktop-screenshots/*.json
+            ${{ runner.temp }}/workbench-pg.log
           if-no-files-found: warn
           retention-days: 14

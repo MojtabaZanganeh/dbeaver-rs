@@ -112,7 +112,7 @@ fn describe(conn: &Connection, name: &str, mut budget: Budget) -> Result<TableSt
             |r| {
                 Ok(IndexTerm {
                     column: r.get(0)?,
-                    descending: r.get(1)?,
+                    descending: Some(r.get(1)?),
                     collation: r.get(2)?,
                 })
             },
@@ -156,6 +156,8 @@ fn describe(conn: &Connection, name: &str, mut budget: Budget) -> Result<TableSt
                 target_column: r.get(4)?,
                 on_update: r.get(5)?,
                 on_delete: r.get(6)?,
+                delete_applies: true,
+                definition_sql: None,
             })
         },
     )?;
@@ -200,7 +202,7 @@ mod tests {
         let ix = &details.indexes[0];
         assert!(ix.unique && ix.partial);
         assert_eq!(ix.terms.len(), 2);
-        assert!(ix.terms[0].column.is_none() && ix.terms[0].descending);
+        assert!(ix.terms[0].column.is_none() && ix.terms[0].descending == Some(true));
         assert_eq!(ix.terms[1].column.as_deref(), Some("label"));
         assert_eq!(ix.terms[1].collation.as_deref(), Some("NOCASE"));
         assert!(

@@ -196,3 +196,176 @@ fn check_live_data(session: &PostgresSession, table: &str, quoted: &str) -> Test
     );
     Ok(())
 }
+
+#[test]
+fn postgres_live_quoted_composite_structure() -> TestResult {
+    if env::var("WORKBENCH_PG_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let (config, _) = configure(live_options()?)?;
+    let mut setup = config.connect(NoTls)?;
+    let session = PostgresSession::connect(live_options()?)?;
+    let suffix = std::process::id();
+    let name = format!("جزئیات' \"داده\" {suffix}");
+    let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+    let schema = format!("\"مرجع-schema-{suffix}\"");
+    let domain = format!("\"دومین-null-{suffix}\"");
+    let view = format!("\"نمای جزئیات {suffix}\"");
+    let partition = format!("\"بخش‌بندی {suffix}\"");
+    let wide = format!("\"ستون زیاد {suffix}\"");
+    setup.batch_execute(&format!(r#"
+        CREATE SCHEMA {schema};
+        CREATE DOMAIN {domain} AS text NOT NULL;
+        CREATE TABLE {schema}."والد.test" ("کلید a" integer, "کلید b" text, PRIMARY KEY("کلید a","کلید b"));
+        CREATE TABLE {quoted} (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            "ناحیه x" integer NOT NULL DEFAULT 7, "نام y" text DEFAULT NULL,
+            "برچسب" text DEFAULT 'تهران', "کد null" {domain},
+            "محاسبه" integer GENERATED ALWAYS AS ("ناحیه x"+1) STORED,
+            removed integer, UNIQUE("نام y","ناحیه x"),
+            FOREIGN KEY("ناحیه x","نام y") REFERENCES {schema}."والد.test"("کلید a","کلید b")
+                ON UPDATE CASCADE ON DELETE SET NULL ("نام y") DEFERRABLE INITIALLY DEFERRED);
+        ALTER TABLE {quoted} DROP COLUMN removed;
+        CREATE UNIQUE INDEX "جستجو {suffix}" ON {quoted} (lower("نام y") DESC,"برچسب" COLLATE "C")
+            INCLUDE("ناحیه x") WHERE id>0;
+        CREATE INDEX "هش {suffix}" ON {quoted} USING hash("نام y");
+        CREATE VIEW {view} AS SELECT id,"برچسب" FROM {quoted};
+        CREATE TABLE {partition}(id integer PRIMARY KEY) PARTITION BY RANGE(id);
+    "#))?;
+    let check = (|| -> TestResult {
+        let details = session.structure(&name)?;
+        assert_eq!(details.name, name);
+        assert_eq!(details.kind, "table");
+        assert_eq!(
+            details.sql, None,
+            "Do not invent incomplete CREATE TABLE SQL"
+        );
+        assert_eq!(details.columns.len(), 6);
+        assert_eq!(details.columns[0].primary_key_position, 1);
+        assert!(!details.columns[0].nullable);
+        assert_eq!(details.columns[1].name, "ناحیه x");
+        assert_eq!(details.columns[1].default_sql.as_deref(), Some("7"));
+        assert!(!details.columns[1].nullable);
+        assert!(details.columns[2].nullable);
+        assert!(details.columns[2].default_sql.is_some());
+        assert_eq!(
+            details.columns[3].default_sql.as_deref(),
+            Some("'تهران'::text")
+        );
+        assert!(!details.columns[4].nullable, "Domain NOT NULL was lost");
+        assert_eq!(details.columns[5].hidden, 3);
+        assert!(
+            details.columns[5]
+                .default_sql
+                .as_deref()
+                .is_some_and(|s| s.contains("+ 1"))
+        );
+        let key = details
+            .indexes
+            .iter()
+            .find(|i| i.origin == "pk")
+            .ok_or("Missing PK index")?;
+        assert_eq!(key.terms[0].column.as_deref(), Some("id"));
+        assert!(key.unique);
+        let unique = details
+            .indexes
+            .iter()
+            .find(|i| i.origin == "u")
+            .ok_or("Missing unique constraint")?;
+        assert_eq!(unique.terms.len(), 2);
+        assert_eq!(unique.terms[1].column.as_deref(), Some("ناحیه x"));
+        let expression = details
+            .indexes
+            .iter()
+            .find(|i| i.partial)
+            .ok_or("Missing partial expression index")?;
+        assert!(expression.unique);
+        assert_eq!(expression.terms.len(), 2, "INCLUDE is not a key term");
+        assert!(expression.terms[0].column.is_none());
+        assert_eq!(expression.terms[0].descending, Some(true));
+        assert_eq!(expression.terms[1].descending, Some(false));
+        let hash = details
+            .indexes
+            .iter()
+            .find(|i| i.name == format!("هش {suffix}"))
+            .ok_or("Missing hash index")?;
+        assert_eq!(
+            hash.terms[0].descending, None,
+            "Hash indexes have no ASC/DESC order"
+        );
+        assert_eq!(expression.terms[1].column.as_deref(), Some("برچسب"));
+        assert_eq!(
+            expression.terms[1].collation.as_deref(),
+            Some("pg_catalog.\"C\"")
+        );
+        let index_sql = expression
+            .sql
+            .as_deref()
+            .ok_or("Missing server index definition")?;
+        assert!(index_sql.contains("INCLUDE") && index_sql.contains("WHERE"));
+        assert_eq!(details.foreign_keys.len(), 2);
+        let fk = &details.foreign_keys;
+        assert_eq!(fk[0].id, fk[1].id);
+        assert_eq!(fk[0].position, 0);
+        assert_eq!(fk[1].position, 1);
+        assert_eq!(fk[0].column, "ناحیه x");
+        assert_eq!(fk[1].target_column.as_deref(), Some("کلید b"));
+        assert_eq!(fk[0].target_table, format!("{schema}.\"والد.test\""));
+        assert_eq!(fk[0].on_update, "CASCADE");
+        assert_eq!(fk[1].on_delete, "SET NULL");
+        assert!(!fk[0].delete_applies);
+        assert!(fk[1].delete_applies);
+        let definition = fk[0]
+            .definition_sql
+            .as_deref()
+            .ok_or("Missing constraint definition")?;
+        assert!(definition.contains("SET NULL (\"نام y\")"));
+        assert!(definition.contains("DEFERRABLE INITIALLY DEFERRED"));
+        let view_details = session.structure(&format!("نمای جزئیات {suffix}"))?;
+        assert_eq!(view_details.kind, "view");
+        assert_eq!(view_details.columns.len(), 2);
+        assert!(view_details.indexes.is_empty() && view_details.foreign_keys.is_empty());
+        assert_eq!(
+            session.structure(&format!("بخش‌بندی {suffix}"))?.columns[0].primary_key_position,
+            1
+        );
+        assert!(session.structure("missing' OR 1=1 --").is_err());
+        assert!(session.structure("bad\0name").is_err());
+        let fields = (0..ROW_LIMIT - 1)
+            .map(|i| format!("c{i} integer"))
+            .collect::<Vec<_>>()
+            .join(",");
+        setup.batch_execute(&format!("CREATE TABLE {wide}({fields})"))?;
+        assert_eq!(
+            session
+                .structure(&format!("ستون زیاد {suffix}"))?
+                .columns
+                .len(),
+            ROW_LIMIT - 1
+        );
+        setup.batch_execute(&format!("ALTER TABLE {wide} ADD COLUMN extra integer"))?;
+        let error = session
+            .structure(&format!("ستون زیاد {suffix}"))
+            .err()
+            .ok_or("Expected metadata row limit")?;
+        assert!(error.to_string().contains("1,000 metadata row limit"));
+        setup.batch_execute(&format!(
+            "DROP TABLE {wide}; CREATE TABLE {wide}(payload text DEFAULT '{}')",
+            "x".repeat(MAX_BYTES + 1)
+        ))?;
+        let error = session
+            .structure(&format!("ستون زیاد {suffix}"))
+            .err()
+            .ok_or("Expected metadata byte limit")?;
+        assert!(error.to_string().contains("8 MiB"));
+        assert_eq!(
+            session.execute("SELECT 42")?.rows[0][0],
+            CellValue::Integer("42".into())
+        );
+        Ok(())
+    })();
+    let cleanup=setup.batch_execute(&format!("DROP TABLE IF EXISTS {wide}; DROP TABLE {partition}; DROP TABLE {quoted} CASCADE; DROP DOMAIN {domain}; DROP SCHEMA {schema} CASCADE"));
+    check?;
+    cleanup?;
+    Ok(())
+}

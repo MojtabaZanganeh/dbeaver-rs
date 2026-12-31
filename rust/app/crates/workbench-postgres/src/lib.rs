@@ -1,6 +1,7 @@
 // Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
 //! PostgreSQL read-only explorer using the native PostgreSQL protocol.
 #![forbid(unsafe_code)]
+mod structure;
 
 use native_tls::TlsConnector;
 use postgres::{
@@ -14,7 +15,7 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo};
+use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo, TableStructure};
 
 const ROW_LIMIT: usize = 1_000;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -85,6 +86,14 @@ impl PostgresSession {
     }
     pub fn inspect(&self) -> Result<Vec<TableInfo>, DbError> {
         self.run(inspect_schema)
+    }
+    pub fn structure(&self, name: &str) -> Result<TableStructure, DbError> {
+        if name.is_empty() || name.contains('\0') || name.len() > MAX_SQL_BYTES {
+            return Err(failure(
+                "Provide a PostgreSQL object name without NUL characters.",
+            ));
+        }
+        self.run(|tx| structure::read(self, tx, name))
     }
     pub fn execute(&self, sql: &str) -> Result<QueryResult, DbError> {
         if sql.trim().is_empty() || sql.contains('\0') {

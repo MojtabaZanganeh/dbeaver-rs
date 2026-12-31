@@ -14,7 +14,7 @@
   --accent:#5de2c1; --accent-rgb:93,226,193; --on-accent:#06352d;
   --blue:#98c6ff; --warm:#f2bf87; --purple:#c5aff7; --error:#ff9c98;
   --ui:Vazirmatn,'Segoe UI Variable Text','Segoe UI',Tahoma,Arial,sans-serif;
-  --mono:'Cascadia Code','Cascadia Mono',Consolas,'Liberation Mono',monospace;
+  --mono:Vazirmatn,'Cascadia Code','Cascadia Mono',Consolas,'Liberation Mono',monospace;
   --nav-width:clamp(216px,19vw,296px); --inspect-width:clamp(210px,18vw,278px);
 }
 :root[data-theme="light"] {

@@ -52,7 +52,7 @@ pub fn is_open() -> bool {
     dialog().is_some_and(|d| d.open())
 }
 pub fn open(s: Workspace, name: String) {
-    if s.busy.get_untracked().is_some() || s.postgres.get_untracked() || is_open() {
+    if s.busy.get_untracked().is_some() || is_open() {
         return;
     }
     if dialog().is_some_and(|d| d.show_modal().is_ok()) {
@@ -186,9 +186,9 @@ fn indexes(s: Workspace, data: &TableStructure) -> impl IntoView + use<> {
         let terms=idx.terms.iter().map(|term| {
             let name=term.column.clone().unwrap_or_else(||s.label(EXPRESSION).to_string());
             let name_direction=if term.column.is_some() {"ltr"}else{"auto"};
-            let order=if term.descending {"DESC"}else{"ASC"};
+            let order=term.descending.map(|descending|if descending {"DESC"}else{"ASC"});
             view!{
-                <li><bdi dir=name_direction>{name}</bdi><span dir="ltr">{order}</span>
+                <li><bdi dir=name_direction>{name}</bdi>{order.map(|value|view!{<span dir="ltr">{value}</span>})}
                     {term.collation.clone().map(|collation|view!{<bdi class="structure-type" dir="ltr">{collation}</bdi>})}
                 </li>
             }
@@ -213,21 +213,32 @@ fn keys(s: Workspace, data: &TableStructure) -> impl IntoView + use<> {
     let rows = data.foreign_keys.iter().map(|key| {
         let target = key.target_column.clone().unwrap_or_else(||s.label(PRIMARY).to_string());
         let target_direction=if key.target_column.is_some() {"ltr"}else{"auto"};
+        let delete_action=if key.delete_applies {key.on_delete.clone()}else{"—".into()};
         view! {
             <tr>
                 <th scope="row"><bdi dir="ltr">{key.id}" / "{key.position+1}</bdi></th>
                 <td><bdi dir="ltr">{key.column.clone()}</bdi></td>
                 <td class="structure-type"><bdi dir="ltr"><bdi dir="ltr">{key.target_table.clone()}</bdi>" ("<bdi dir=target_direction>{target}</bdi>")"</bdi></td>
                 <td><bdi dir="ltr">{key.on_update.clone()}</bdi></td>
-                <td><bdi dir="ltr">{key.on_delete.clone()}</bdi></td>
+                <td><bdi dir="ltr">{delete_action}</bdi></td>
             </tr>
         }
     }).collect_view();
+    let mut seen = std::collections::BTreeSet::new();
+    let definitions=data.foreign_keys.iter().filter(|key|seen.insert(key.id)).filter_map(|key|{
+        key.definition_sql.clone().map(|sql|{
+            let id=key.id;
+            view!{<details><summary><bdi dir="ltr">{id}</bdi>" · "{s.tr(DDL)}</summary><pre dir="ltr">{sql}</pre></details>}
+        })
+    }).collect_view();
     view! {
+        <div class="structure-keys">
         <table aria-label=s.tr(KEYS)>
             <thead><tr>{[KEY,COLUMN,REFERENCES,UPDATE,DELETE].into_iter().map(|label|view!{<th scope="col">{s.tr(label)}</th>}).collect_view()}</tr></thead>
             <tbody>{rows}</tbody>
         </table>
+        <div class="structure-constraints">{definitions}</div>
+        </div>
     }.into_any()
 }
 

@@ -20,7 +20,9 @@ feature parity or absence of bugs.
   writable opening with manual commit/rollback and pending-work exit prompts.
 - SQL editor tabs, Ctrl+Enter execution, Unicode selection, SQL highlighting,
   native UTF-8 `.sql` open/save dialogs, and unsaved-script prompts.
-- Table/view navigation and SQLite column, index, foreign-key and DDL details.
+- Table/view navigation and column, index and foreign-key details for SQLite and
+  PostgreSQL. SQLite displays its stored DDL; PostgreSQL displays server-generated
+  index and foreign-key definitions without inventing a CREATE TABLE statement.
 - Typed result cells, exact large integer/decimal strings, local column sorting,
   filtering, pagination, a selected-row inspector and CSV export.
 - A native PostgreSQL adapter and connection dialog for read-only queries in the
@@ -35,16 +37,22 @@ limited to 1 MiB. The app currently supports one active database connection.
 
 Other DBeaver drivers, persistent connection profiles, an editable data grid, ER
 diagrams, data migration and most database administration tools remain to be
-implemented and verified. PostgreSQL detailed structure browsing is not wired yet.
+implemented and verified. PostgreSQL structure details require server version 15
+or later; hosted integration coverage currently uses version 17. Identity options
+are not modeled separately. INCLUDE columns, NULLS ordering, deferrability and
+other constraint details remain available in the server's complete definitions.
+The 8 MiB limit is a content budget, not a strict process-memory cap: the PostgreSQL
+driver can allocate a protocol row or one small fetch batch before it is checked.
 
 ## Validation status
 
-The last verified published build is commit `b09836f`:
-[Actions run 52770686425](https://github.com/MojtabaZanganeh/dbeaver-rs/actions/runs/52770686425).
-That build predates PostgreSQL, SQL script file handling, column sorting,
-Vazirmatn and the detailed structure dialog described above. These additions are
-currently local changes awaiting a new Actions build; do not treat them as tested
-release features.
+The last verified published build is commit `56f5ca1`:
+[Actions run 52936368030](https://github.com/MojtabaZanganeh/dbeaver-rs/actions/runs/52936368030).
+All five jobs passed, including live PostgreSQL model tests, real WebView2 checks,
+the Windows portable build and its installer. That build includes SQL file
+handling, exact column sorting, Vazirmatn and SQLite structure browsing. The
+PostgreSQL structure dialog, Persian identifier font correction and real
+PostgreSQL connection through the desktop UI are pending a new hosted run.
 
 The workflow at [rust-rewrite.yml](../.github/workflows/rust-rewrite.yml) defines:
 
@@ -59,8 +67,8 @@ The workflow at [rust-rewrite.yml](../.github/workflows/rust-rewrite.yml) define
    only in the disposable CI automation host, not the production artifact.
 
 Application compilation, tests and packaging run on GitHub Actions. No additional
-local compiler/SDK installation is required for this workflow. The local checks
-for the pending changes are formatting and automation-script syntax only.
+local compiler/SDK installation is required for this workflow. Local checks are
+limited to formatting and automation-script syntax.
 
 ## Source map
 

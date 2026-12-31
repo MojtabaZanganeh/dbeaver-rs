@@ -1,5 +1,5 @@
 // Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
-//! On-demand structure details for the main SQLite schema.
+//! On-demand structure details shared by the SQLite and PostgreSQL adapters.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,7 +29,7 @@ pub struct ColumnDetail {
 pub struct IndexDetail {
     pub name: String,
     pub unique: bool,
-    /// SQLite's c (explicit), pk (primary key), or u (unique constraint).
+    /// c (explicit index), pk (primary key), or u (unique constraint).
     pub origin: String,
     pub partial: bool,
     /// Includes expressions and predicates; implicit indexes have no standalone DDL.
@@ -41,7 +41,8 @@ pub struct IndexDetail {
 pub struct IndexTerm {
     /// Expression terms have no column name. Their SQL is in IndexDetail::sql.
     pub column: Option<String>,
-    pub descending: bool,
+    /// None for access methods that do not order their keys (for example hash).
+    pub descending: Option<bool>,
     pub collation: Option<String>,
 }
 
@@ -56,4 +57,8 @@ pub struct ForeignKeyDetail {
     pub target_column: Option<String>,
     pub on_update: String,
     pub on_delete: String,
+    /// False for a column outside PostgreSQL's SET NULL/DEFAULT target subset.
+    pub delete_applies: bool,
+    /// Exact server constraint definition when available.
+    pub definition_sql: Option<String>,
 }
