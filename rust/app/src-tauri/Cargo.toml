@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 workbench-postgres = { path = "../crates/workbench-postgres" }
+workbench-types = { path = "../crates/workbench-types" }
 workbench-core = { path = "../crates/workbench-core" }
 csv-export = { path = "../crates/csv-export" }
 tauri = { version = "2", features = [] }

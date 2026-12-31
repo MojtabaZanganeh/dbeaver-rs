@@ -344,6 +344,81 @@ try {
   await expect(structureContent).toHaveText('No SQL definition available');
   await page.locator('#structure-close').click();
 
+  // The selector sends exact schema identifiers to every fresh native connection.
+  const selectedSchema = 'شما "A,B"';
+  const schemaSelect = page.locator('#schema-select');
+  await expect(schemaSelect).toBeVisible();
+  await expect(schemaSelect).toHaveValue('');
+  await expect(schemaSelect.locator('option')).toHaveText([
+    'Default search path (public)', 'ci_schema_revoked', 'public', selectedSchema,
+  ]);
+  await expect(schemaSelect).toHaveCSS('direction', 'ltr');
+  await expect(page.locator('#schema-truncated')).toBeHidden();
+  const schemaDraft = await editor.inputValue();
+  await schemaSelect.selectOption(selectedSchema);
+  await expect(schemaSelect).toBeEnabled();
+  await expect(schemaSelect).toHaveValue(selectedSchema);
+  await expect(editor).toHaveValue(schemaDraft);
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('.table-name bdi')).toHaveText(['ci_accounts']);
+  await page.locator('.table-name').getByText('ci_accounts', { exact: true }).click();
+  await expect(rows.locator('td')).toHaveText(['دادهٔ شمای دوم', '42']);
+  await query('SELECT current_schema()::text, "نام schema", amount FROM ci_accounts');
+  await expect(rows.locator('td')).toHaveText([selectedSchema, 'دادهٔ شمای دوم', '42']);
+  for (const [language, theme] of [['fa', 'dark'], ['fa', 'light'], ['en', 'dark'], ['en', 'light']]) {
+    if (await html.getAttribute('lang') !== language) await page.locator('#language').click();
+    if (await html.getAttribute('data-theme') !== theme) await page.locator('#theme').click();
+    await expect(schemaSelect).toHaveValue(selectedSchema);
+    await expect(schemaSelect).toHaveCSS('direction', 'ltr');
+    await expectPersianFont('#schema-select', 'postgres-schema');
+    await page.screenshot({ path: join(screenshots, 'postgres-schema-' + language + '-' + theme + '.png'), animations: 'disabled' });
+  }
+  await showStructure('ci_accounts').click();
+  await expect(structureContent.locator('tbody th')).toHaveText(['نام schema', 'amount']);
+  await page.locator('#structure-close').click();
+  // Change real server privileges after discovery, then try the stale candidate.
+  // A failed switch must retain the committed selection, tables, SQL and result.
+  const fixtureAdmin = sql => {
+    assert.equal(process.env.CI_PG_HOST, '127.0.0.1');
+    assert.equal(process.env.CI_PG_DATABASE, 'workbench_ci');
+    return execFileSync(join(process.env.CI_PG_BIN, 'psql.exe'), [
+      '--no-psqlrc', '--no-password', '--set', 'ON_ERROR_STOP=1', '--command', sql,
+    ], {
+      encoding: 'utf8', windowsHide: true, timeout: 5000,
+      env: { ...process.env, PGHOST: process.env.CI_PG_HOST, PGPORT: process.env.CI_PG_PORT,
+        PGDATABASE: process.env.CI_PG_DATABASE, PGUSER: 'ci_admin',
+        PGPASSWORD: 'disposable_admin_ci_only', PGCLIENTENCODING: 'UTF8', PGCONNECT_TIMEOUT: '2',
+        PGOPTIONS: '-c statement_timeout=2000' },
+    });
+  };
+  const failedSwitchDraft = await editor.inputValue();
+  fixtureAdmin('REVOKE USAGE ON SCHEMA ci_schema_revoked FROM ci_reader');
+  await schemaSelect.selectOption('ci_schema_revoked');
+  await expect(page.locator('.alert')).toContainText('USAGE permission is missing');
+  await expect(schemaSelect).toBeEnabled();
+  await expect(schemaSelect).toHaveValue(selectedSchema);
+  await expect(editor).toHaveValue(failedSwitchDraft);
+  await expect(rows.locator('td')).toHaveText([selectedSchema, 'دادهٔ شمای دوم', '42']);
+  await expect(page.locator('.table-name bdi')).toHaveText(['ci_accounts']);
+  // Dropping the currently selected schema must fail execution, never silently
+  // execute the identically named public table. Default remains an explicit choice.
+  fixtureAdmin('DROP SCHEMA "شما ""A,B""" CASCADE');
+  await editor.fill('SELECT * FROM ci_accounts');
+  await run.click();
+  await expect(page.locator('.results [role=alert]')).toContainText('USAGE permission is missing');
+  await expect(schemaSelect).toBeEnabled();
+  await expect(schemaSelect).toHaveValue(selectedSchema);
+  await expect(rows).toHaveCount(0);
+  await schemaSelect.selectOption('');
+  await expect(schemaSelect).toBeEnabled();
+  await expect(schemaSelect).toHaveValue('');
+  await expect(editor).toHaveValue('SELECT * FROM ci_accounts');
+  await expect(rows).toHaveCount(0);
+  await query('SELECT current_schema()::text');
+  await expect(rows.locator('td')).toHaveText('public');
+  await page.locator('.table-name').getByText('ci_accounts', { exact: true }).click();
+  await expect(rows).toHaveCount(2);
+
   await query('SELECT last_value, is_called::int AS calls FROM ci_sequence');
   await expect(rows.locator('.integer')).toHaveText(['1', '0']);
   await editor.fill("SELECT nextval('ci_sequence')");

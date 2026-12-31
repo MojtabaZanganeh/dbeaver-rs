@@ -376,3 +376,223 @@ fn postgres_live_quoted_composite_structure() -> TestResult {
     cleanup?;
     Ok(())
 }
+
+#[test]
+fn postgres_live_explicit_schema_context() -> TestResult {
+    if env::var("WORKBENCH_PG_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    let suffix = std::process::id();
+    let first = format!("پروژه \"a,b\" ' {suffix}");
+    let second = format!("ci_schema_other_{suffix}");
+    let hidden = format!("ci_schema_hidden_{suffix}");
+    let role = format!("ci_schema_reader_{suffix}");
+    let fallback = format!("ci_public_only_{suffix}");
+    let a = quote(&first);
+    let b = quote(&second);
+    let c = quote(&hidden);
+    let r = quote(&role);
+    let public_only = quote(&fallback);
+    let (config, _) = configure(live_options()?)?;
+    let mut setup = config.connect(NoTls)?;
+    setup.batch_execute(&format!(
+        "CREATE ROLE {r} LOGIN PASSWORD 'synthetic_schema_ci_only';
+         CREATE SCHEMA {a}; CREATE SCHEMA {b}; CREATE SCHEMA {c};
+         CREATE TABLE {a}.shared_object(first_value text); INSERT INTO {a}.shared_object VALUES ('first');
+         CREATE TABLE {b}.shared_object(second_value bigint); INSERT INTO {b}.shared_object VALUES (42);
+         CREATE TABLE public.{public_only}(id integer);
+         GRANT USAGE ON SCHEMA {a}, {b}, public TO {r};
+         GRANT SELECT ON {a}.shared_object, {b}.shared_object, public.{public_only} TO {r}"
+    ))?;
+    let check = (|| -> TestResult {
+        let mut opts = live_options()?;
+        opts.user = role;
+        opts.password = "synthetic_schema_ci_only".into();
+        let session = PostgresSession::connect(opts)?;
+        let list = session.schemas()?;
+        assert_eq!(list.active.as_deref(), Some("public"));
+        assert!(!list.truncated);
+        assert!(list.names.contains(&first) && list.names.contains(&second));
+        assert!(!list.names.contains(&hidden));
+        assert!(
+            !list
+                .names
+                .iter()
+                .any(|name| name.starts_with("pg_") || name == "information_schema")
+        );
+        assert!(
+            list.names
+                .windows(2)
+                .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
+        );
+        let inspect = session.inspect_in(Some(&first))?;
+        assert_eq!(inspect.len(), 1);
+        assert_eq!(inspect[0].name, "shared_object");
+        assert_eq!(inspect[0].columns[0].name, "first_value");
+        let inspect = session.inspect_in(Some(&second))?;
+        assert_eq!(inspect[0].columns[0].name, "second_value");
+        assert_eq!(
+            session.structure_in("shared_object", Some(&first))?.columns[0].name,
+            "first_value"
+        );
+        assert_eq!(
+            session
+                .structure_in("shared_object", Some(&second))?
+                .columns[0]
+                .name,
+            "second_value"
+        );
+        let query = session.execute_in(
+            "SELECT current_schema()::text, first_value FROM shared_object",
+            Some(&first),
+        )?;
+        assert_eq!(
+            query.rows[0],
+            [
+                CellValue::Text(first.clone()),
+                CellValue::Text("first".into())
+            ]
+        );
+        let query = session.execute_in(
+            "SELECT current_schema()::text, second_value FROM shared_object",
+            Some(&second),
+        )?;
+        assert_eq!(
+            query.rows[0],
+            [
+                CellValue::Text(second.clone()),
+                CellValue::Integer("42".into())
+            ]
+        );
+        // Selection precedes the configured path, as in the original app.
+        // Each request still starts with its own independent context.
+        assert!(
+            session
+                .execute_in(&format!("SELECT * FROM {public_only}"), Some(&first))?
+                .rows
+                .is_empty()
+        );
+        assert!(
+            session
+                .execute(&format!("SELECT * FROM {public_only}"))?
+                .rows
+                .is_empty()
+        );
+        session.execute_in(
+            "SELECT set_config('search_path', 'public', false)",
+            Some(&first),
+        )?;
+        assert_eq!(
+            session
+                .execute_in("SELECT current_schema()::text", Some(&first))?
+                .rows[0][0],
+            CellValue::Text(first.clone())
+        );
+        assert_eq!(
+            session.execute("SELECT current_schema()::text")?.rows[0][0],
+            CellValue::Text("public".into())
+        );
+        for invalid in ["", "missing' OR 1=1 --", &hidden, "bad\0name"] {
+            assert!(
+                session.inspect_in(Some(invalid)).is_err(),
+                "Unexpected schema: {invalid}"
+            );
+            assert!(session.execute_in("SELECT 1", Some(invalid)).is_err());
+            assert!(
+                session
+                    .structure_in("shared_object", Some(invalid))
+                    .is_err()
+            );
+        }
+        assert!(
+            session
+                .inspect_in(Some(&"x".repeat(MAX_SQL_BYTES + 1)))
+                .is_err()
+        );
+        setup.batch_execute(&format!("REVOKE USAGE ON SCHEMA {a} FROM {r}"))?;
+        assert!(!session.schemas()?.names.contains(&first));
+        assert!(session.inspect_in(Some(&first)).is_err());
+        assert!(session.execute_in("SELECT 1", Some(&first)).is_err());
+        assert_eq!(
+            session
+                .execute_in("SELECT second_value FROM shared_object", Some(&second))?
+                .rows[0][0],
+            CellValue::Integer("42".into())
+        );
+        setup.batch_execute(&format!("DROP SCHEMA {a} CASCADE"))?;
+        assert!(session.inspect_in(Some(&first)).is_err());
+        assert_eq!(
+            session.execute("SELECT 42")?.rows[0][0],
+            CellValue::Integer("42".into())
+        );
+        // Empty configured paths have no current schema. Prepending a selection
+        // must avoid an invalid trailing comma and must not fabricate public.
+        setup.batch_execute(&format!("ALTER ROLE {r} SET search_path = ''"))?;
+        assert_eq!(session.schemas()?.active, None);
+        assert_eq!(
+            session.execute("SELECT current_schema()::text")?.rows[0][0],
+            CellValue::Null
+        );
+        assert_eq!(
+            session
+                .execute_in(
+                    "SELECT current_schema()::text, second_value FROM shared_object",
+                    Some(&second)
+                )?
+                .rows[0],
+            [
+                CellValue::Text(second.clone()),
+                CellValue::Integer("42".into())
+            ]
+        );
+        Ok(())
+    })();
+    let cleanup = setup.batch_execute(&format!(
+        "DROP SCHEMA IF EXISTS {a} CASCADE; DROP SCHEMA {b} CASCADE; DROP SCHEMA {c} CASCADE;
+         DROP TABLE public.{public_only}; DROP OWNED BY {r}; DROP ROLE {r}"
+    ));
+    check?;
+    cleanup?;
+    Ok(())
+}
+
+#[test]
+fn postgres_live_schema_list_limit() -> TestResult {
+    if env::var("WORKBENCH_PG_TEST").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let prefix = format!("ci_bounded_schema_{}_", std::process::id());
+    let (config, _) = configure(live_options()?)?;
+    let mut setup = config.connect(NoTls)?;
+    let session = PostgresSession::connect(live_options()?)?;
+    let create = (0..=ROW_LIMIT)
+        .map(|index| format!("CREATE SCHEMA {prefix}{index};"))
+        .collect::<String>();
+    setup.batch_execute(&create)?;
+    let check = (|| -> TestResult {
+        let list = session.schemas()?;
+        assert_eq!(list.names.len(), ROW_LIMIT);
+        assert!(
+            list.truncated,
+            "A bounded list must disclose missing entries"
+        );
+        assert!(
+            list.names
+                .windows(2)
+                .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
+        );
+        assert_eq!(
+            session.execute("SELECT 42")?.rows[0][0],
+            CellValue::Integer("42".into())
+        );
+        Ok(())
+    })();
+    let drop = (0..=ROW_LIMIT)
+        .map(|index| format!("DROP SCHEMA {prefix}{index};"))
+        .collect::<String>();
+    let cleanup = setup.batch_execute(&drop);
+    check?;
+    cleanup?;
+    Ok(())
+}

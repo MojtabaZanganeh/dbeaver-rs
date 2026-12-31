@@ -7,6 +7,7 @@ use std::{
 };
 use workbench_core::{Database, DbError, QueryResult, TableInfo, TableStructure};
 use workbench_postgres::{ConnectOptions, PostgresSession};
+use workbench_types::SchemaList;
 
 enum Engine {
     Sqlite(Database),
@@ -23,16 +24,22 @@ impl Connections {
     fn current(&self) -> Result<RwLockReadGuard<'_, Engine>, String> {
         self.0.try_read().map_err(|_| BUSY.into())
     }
-    pub fn execute(&self, sql: &str) -> Result<QueryResult, String> {
+    pub fn execute(&self, sql: &str, schema: Option<&str>) -> Result<QueryResult, String> {
         match &*self.current()? {
             Engine::Sqlite(db) => db.execute(sql).map_err(|e| e.to_string()),
-            Engine::Postgres(db) => db.execute(sql).map_err(|e| e.to_string()),
+            Engine::Postgres(db) => db.execute_in(sql, schema).map_err(|e| e.to_string()),
         }
     }
-    pub fn inspect(&self) -> Result<Vec<TableInfo>, String> {
+    pub fn inspect(&self, schema: Option<&str>) -> Result<Vec<TableInfo>, String> {
         match &*self.current()? {
             Engine::Sqlite(db) => db.inspect().map_err(|e| e.to_string()),
-            Engine::Postgres(db) => db.inspect().map_err(|e| e.to_string()),
+            Engine::Postgres(db) => db.inspect_in(schema).map_err(|e| e.to_string()),
+        }
+    }
+    pub fn schemas(&self) -> Result<SchemaList, String> {
+        match &*self.current()? {
+            Engine::Postgres(db) => db.schemas().map_err(|e| e.to_string()),
+            Engine::Sqlite(_) => Err("Schema selection requires a PostgreSQL connection.".into()),
         }
     }
     pub fn cancel_query(&self) -> Result<(), String> {
@@ -41,10 +48,10 @@ impl Connections {
             Engine::Postgres(db) => db.cancel_query().map_err(|e| e.to_string()),
         }
     }
-    pub fn structure(&self, name: &str) -> Result<TableStructure, String> {
+    pub fn structure(&self, name: &str, schema: Option<&str>) -> Result<TableStructure, String> {
         match &*self.current()? {
             Engine::Sqlite(db) => db.structure(name).map_err(|e| e.to_string()),
-            Engine::Postgres(db) => db.structure(name).map_err(|e| e.to_string()),
+            Engine::Postgres(db) => db.structure_in(name, schema).map_err(|e| e.to_string()),
         }
     }
     pub fn transaction_active(&self) -> Result<bool, String> {

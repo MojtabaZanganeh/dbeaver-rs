@@ -20,6 +20,7 @@ mod scripts;
 use connections::Connections;
 use workbench_core::{CellValue, Database, QueryResult, TableInfo, TableStructure};
 use workbench_postgres::ConnectOptions;
+use workbench_types::SchemaList;
 
 type Session = Arc<Connections>;
 
@@ -34,21 +35,38 @@ where
 }
 
 #[tauri::command]
-async fn execute_sql(db: State<'_, Session>, sql: String) -> Result<QueryResult, String> {
+async fn execute_sql(
+    db: State<'_, Session>,
+    sql: String,
+    schema: Option<String>,
+) -> Result<QueryResult, String> {
     let session = Arc::clone(db.inner());
-    background(move || session.execute(&sql)).await
+    background(move || session.execute(&sql, schema.as_deref())).await
 }
 
 #[tauri::command]
-async fn inspect_database(db: State<'_, Session>) -> Result<Vec<TableInfo>, String> {
+async fn inspect_database(
+    db: State<'_, Session>,
+    schema: Option<String>,
+) -> Result<Vec<TableInfo>, String> {
     let session = Arc::clone(db.inner());
-    background(move || session.inspect()).await
+    background(move || session.inspect(schema.as_deref())).await
 }
 
 #[tauri::command]
-async fn table_structure(db: State<'_, Session>, name: String) -> Result<TableStructure, String> {
+async fn table_structure(
+    db: State<'_, Session>,
+    name: String,
+    schema: Option<String>,
+) -> Result<TableStructure, String> {
     let session = Arc::clone(db.inner());
-    background(move || session.structure(&name)).await
+    background(move || session.structure(&name, schema.as_deref())).await
+}
+
+#[tauri::command]
+async fn list_schemas(db: State<'_, Session>) -> Result<SchemaList, String> {
+    let session = Arc::clone(db.inner());
+    background(move || session.schemas()).await
 }
 
 #[tauri::command]
@@ -336,6 +354,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scripts::save_script,
             inspect_database,
             table_structure,
+            list_schemas,
             reset_demo,
             cancel_query,
             open_database,

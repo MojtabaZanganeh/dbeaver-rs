@@ -26,7 +26,9 @@ feature parity or absence of bugs.
 - Typed result cells, exact large integer/decimal strings, local column sorting,
   filtering, pagination, a selected-row inspector and CSV export.
 - A native PostgreSQL adapter and connection dialog for read-only queries in the
-  current schema. It uses verified TLS by default; an explicit unencrypted option
+  selected schema, with a bilingual selector and a bounded list of accessible user
+  schemas. Selection precedes the configured default search path, as in the
+  original app. Missing or inaccessible selections fail explicitly. It uses verified TLS by default; an explicit unencrypted option
   accepts numeric loopback addresses only. Each operation uses a fresh connection,
   so session state and manual PostgreSQL transactions are not supported yet.
 
@@ -46,13 +48,27 @@ driver can allocate a protocol row or one small fetch batch before it is checked
 
 ## Validation status
 
-The last verified published build is commit `56f5ca1`:
-[Actions run 52936368030](https://github.com/MojtabaZanganeh/dbeaver-rs/actions/runs/52936368030).
-All five jobs passed, including live PostgreSQL model tests, real WebView2 checks,
-the Windows portable build and its installer. That build includes SQL file
-handling, exact column sorting, Vazirmatn and SQLite structure browsing. The
-PostgreSQL structure dialog, Persian identifier font correction and real
-PostgreSQL connection through the desktop UI are pending a new hosted run.
+The latest verified published build is commit `e439bc5`:
+[Actions run 52943337453](https://github.com/MojtabaZanganeh/dbeaver-rs/actions/runs/52943337453),
+completed successfully on December 31, 2026. All five jobs passed: Rust model and
+selected upstream CSV comparison, PostgreSQL integration and cancellation, Windows
+portable build, bilingual WebView2 desktop checks and NSIS installer packaging.
+
+The hosted desktop checks connect through the actual PostgreSQL dialog to a
+disposable PostgreSQL 17 server. They verify exact integer/decimal results,
+NULL/empty/binary distinctions, native column metadata, expression/partial indexes
+and composite foreign keys, read-only enforcement, server-side cancellation and a
+successful recovery query. SQLite and PostgreSQL structure screenshots cover all
+four English/Persian dark/light combinations. Rendered-font evidence confirms
+that bundled Vazirmatn supplies Persian identifier glyphs while identifiers and
+SQL remain LTR.
+
+The portable executable, installer, screenshots and rendered-font report from
+this run are downloaded under ignored `reference/artifacts/52943337453/` at the
+repository root. Each downloaded archive's SHA-256 matched GitHub's artifact
+digest before extraction; API metadata and the verification manifest are stored
+alongside them. These are build and integration checks, not a full behavior-unit
+gate or an application-parity verdict.
 
 The workflow at [rust-rewrite.yml](../.github/workflows/rust-rewrite.yml) defines:
 

@@ -30,6 +30,13 @@ pub struct ColumnInfo {
     pub primary_key: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Bounded user-schema navigator. None preserves the server's configured search path.
+pub struct SchemaList {
+    pub names: Vec<String>,
+    pub active: Option<String>,
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableInfo {
     pub name: String,
     pub kind: String,

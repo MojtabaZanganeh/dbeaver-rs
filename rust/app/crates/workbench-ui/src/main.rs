@@ -4,6 +4,7 @@ mod bridge;
 mod grid;
 mod messages;
 mod postgres;
+mod schema;
 mod state;
 mod structure;
 mod syntax;
@@ -126,6 +127,7 @@ fn Navigator(s: Workspace) -> impl IntoView {
             <div class="section-title"><h2>{s.tr(m::SOURCE)}</h2><button class="icon-btn" disabled=move ||s.locked() aria-label=s.tr(m::REFRESH) title=s.tr(m::REFRESH) on:click=move |_|s.refresh()><Icon name="refresh" /></button></div>
             <label class="search"><Icon name="search" /><input type="search" placeholder=s.tr(m::SEARCH) aria-label=s.tr(m::SEARCH) prop:value=move ||s.objects.get() on:input=move |ev|s.objects.set(event_target_value(&ev)) /></label>
             <div class="connection"><span class="db-icon"><Icon name="database" /></span><div><strong><bdi>{move ||s.name()}</bdi></strong><small dir="ltr">{move ||if s.postgres.get(){"PostgreSQL"}else{"SQLite · main"}}</small></div></div>
+            <schema::SchemaPicker s=s />
             <div class="tree">
                 {move || {
                     let filter=s.objects.get().to_lowercase();

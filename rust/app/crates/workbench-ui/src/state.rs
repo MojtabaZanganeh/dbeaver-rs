@@ -78,6 +78,12 @@ pub struct Workspace {
     pub filename: RwSignal<Option<String>>,
     pub writable: RwSignal<bool>,
     pub postgres: RwSignal<bool>,
+    pub schema: RwSignal<Option<String>>,
+    pub schemas: RwSignal<Vec<String>>,
+    pub default_schema: RwSignal<Option<String>>,
+    pub schemas_truncated: RwSignal<bool>,
+    pub generation: RwSignal<u64>,
+    schema_list_loaded: RwSignal<bool>,
     pub structure: RwSignal<Option<String>>,
     pub transaction: RwSignal<Option<bool>>,
     pub notice: RwSignal<Option<m::Label>>,
@@ -119,6 +125,12 @@ impl Workspace {
             filename: RwSignal::new(None),
             writable: RwSignal::new(false),
             postgres: RwSignal::new(false),
+            schema: RwSignal::new(None),
+            schemas: RwSignal::new(vec![]),
+            default_schema: RwSignal::new(None),
+            schemas_truncated: RwSignal::new(false),
+            generation: RwSignal::new(0),
+            schema_list_loaded: RwSignal::new(false),
             structure: RwSignal::new(None),
             transaction: RwSignal::new(None),
             notice: RwSignal::new(None),
@@ -411,6 +423,10 @@ impl Workspace {
         self.alert.set(None);
         self.notice.set(None);
         let changed_before = self.changed.get_untracked();
+        let schema = self.schema.get_untracked();
+        let ticket = self.generation.get_untracked();
+        let refresh_schemas =
+            self.postgres.get_untracked() && !self.schema_list_loaded.get_untracked();
         self.busy.set(Some(Job::Query));
         let i = self.active.get_untracked();
         self.tabs.update(|tabs| {
@@ -418,7 +434,12 @@ impl Workspace {
             tabs[i].error = None;
         });
         spawn_local(async move {
-            match bridge::execute(&sql).await {
+            // The query and its metadata refresh share the exact context captured above.
+            let response = bridge::execute(&sql, schema.as_deref()).await;
+            if !self.current_generation(ticket) {
+                return;
+            }
+            match response {
                 Ok(result) => {
                     if result.rows_affected > 0 || result.columns.is_empty() {
                         self.changed.set(true);
@@ -435,8 +456,10 @@ impl Workspace {
             if self.transaction.get_untracked() == Some(false) {
                 self.before_transaction.set(changed_before);
             }
-            self.read_schema().await;
-            self.busy.set(None);
+            self.read_schema(schema, ticket, refresh_schemas).await;
+            if self.current_generation(ticket) {
+                self.busy.set(None);
+            }
         });
     }
     pub fn cancel(self) {
@@ -449,7 +472,10 @@ impl Workspace {
             }
         });
     }
-    async fn read_schema(self) {
+    fn current_generation(self, ticket: u64) -> bool {
+        self.generation.try_get_untracked() == Some(ticket)
+    }
+    async fn read_schema(self, schema: Option<String>, ticket: u64, refresh_schemas: bool) {
         // Failed SQL may leave the transaction open or cause SQLite to roll it back.
         // Never infer this from the text of the statement or the last successful action.
         let state = if self.postgres.get_untracked() {
@@ -458,6 +484,9 @@ impl Workspace {
         } else {
             bridge::transaction_active().await
         };
+        if !self.current_generation(ticket) {
+            return;
+        }
         match state {
             Ok(active) => self.transaction.set(Some(active)),
             Err(error) => {
@@ -465,15 +494,73 @@ impl Workspace {
                 self.alert.set(Some(error));
             }
         }
-        match bridge::inspect().await {
+        let metadata = bridge::inspect(schema.as_deref()).await;
+        if !self.current_generation(ticket) {
+            return;
+        }
+        match metadata {
             Ok(tables) => self.tables.set(tables),
-            Err(e) => {
-                self.tables.set(vec![]);
+            Err(error) => {
+                // Keep the committed PostgreSQL selection and its last metadata on failure.
+                // An inaccessible schema must never fall back to public.
+                if !self.postgres.get_untracked() {
+                    self.tables.set(vec![]);
+                }
                 if self.alert.with_untracked(Option::is_none) {
-                    self.alert.set(Some(e));
+                    self.alert.set(Some(error));
                 }
             }
         }
+        if refresh_schemas && self.postgres.get_untracked() {
+            let response = bridge::schemas().await;
+            if !self.current_generation(ticket) {
+                return;
+            }
+            // Retry failed discovery through Refresh, rather than after every query.
+            self.schema_list_loaded.set(true);
+            match response {
+                Ok(list) => {
+                    self.schemas.set(list.names);
+                    self.default_schema.set(list.active);
+                    self.schemas_truncated.set(list.truncated);
+                }
+                Err(error) => {
+                    if self.alert.with_untracked(Option::is_none) {
+                        self.alert.set(Some(error));
+                    }
+                }
+            }
+        }
+    }
+    pub fn change_schema(self, candidate: Option<String>) {
+        if self.busy.get_untracked().is_some()
+            || !self.postgres.get_untracked()
+            || self.schema.get_untracked() == candidate
+        {
+            return;
+        }
+        self.alert.set(None);
+        self.notice.set(None);
+        self.busy.set(Some(Job::Inspect));
+        let ticket = self.generation.get_untracked();
+        spawn_local(async move {
+            let response = bridge::inspect(candidate.as_deref()).await;
+            if !self.current_generation(ticket) {
+                return;
+            }
+            match response {
+                Ok(tables) => {
+                    self.generation
+                        .update(|value| *value = value.wrapping_add(1));
+                    self.schema.set(candidate);
+                    self.tables.set(tables);
+                    self.structure.set(None);
+                    self.clear_results();
+                }
+                Err(error) => self.alert.set(Some(error)),
+            }
+            self.busy.set(None);
+        });
     }
     pub fn transact(self, action: Transaction) {
         if self.busy.get_untracked().is_some() {
@@ -493,6 +580,8 @@ impl Workspace {
         self.alert.set(None);
         self.exported.set(false);
         self.notice.set(None);
+        let schema = self.schema.get_untracked();
+        let ticket = self.generation.get_untracked();
         spawn_local(async move {
             let result = match action {
                 Transaction::Begin => bridge::begin().await,
@@ -511,8 +600,10 @@ impl Workspace {
                 },
                 Err(error) => self.alert.set(Some(error)),
             }
-            self.read_schema().await;
-            self.busy.set(None);
+            self.read_schema(schema, ticket, false).await;
+            if self.current_generation(ticket) {
+                self.busy.set(None);
+            }
         });
     }
     fn clear_results(self) {
@@ -530,9 +621,14 @@ impl Workspace {
         }
         self.alert.set(None);
         self.busy.set(Some(Job::Inspect));
+        let schema = self.schema.get_untracked();
+        let ticket = self.generation.get_untracked();
+        let refresh_schemas = self.postgres.get_untracked();
         spawn_local(async move {
-            self.read_schema().await;
-            self.busy.set(None);
+            self.read_schema(schema, ticket, refresh_schemas).await;
+            if self.current_generation(ticket) {
+                self.busy.set(None);
+            }
         });
     }
     pub fn can_connect_postgres(self) -> bool {
@@ -547,6 +643,14 @@ impl Workspace {
         self.select_connection(Some(label), false, true, POSTGRES_START);
     }
     fn select_connection(self, label: Option<String>, writable: bool, postgres: bool, query: &str) {
+        self.generation
+            .update(|value| *value = value.wrapping_add(1));
+        self.schema.set(None);
+        self.schemas.set(vec![]);
+        self.default_schema.set(None);
+        self.schemas_truncated.set(false);
+        self.schema_list_loaded.set(false);
+        self.structure.set(None);
         self.alert.set(None);
         self.filename.set(label);
         self.postgres.set(postgres);

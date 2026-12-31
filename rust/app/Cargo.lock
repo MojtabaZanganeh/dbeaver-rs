@@ -860,6 +860,7 @@ dependencies = [
  "tempfile",
  "workbench-core",
  "workbench-postgres",
+ "workbench-types",
 ]
 
 [[package]]

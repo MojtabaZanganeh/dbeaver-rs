@@ -193,3 +193,15 @@ pub const SORT_HINT: Label = (
     "مرتب‌سازی ردیف‌های بارگذاری‌شده: صعودی، نزولی، ترتیب اصلی",
 );
 pub const STRUCTURE: Label = ("Table structure", "ساختار جدول");
+
+pub const PG_SCHEMA: Label = ("Schema", "شِما");
+pub const DEFAULT_SEARCH_PATH: Label = ("Default search path", "مسیر جست‌وجوی پیش‌فرض");
+pub const NO_ACTIVE_SCHEMA: Label = ("no active schema", "بدون شِمای فعال");
+pub const SCHEMA_NOTE: Label = (
+    "Selected schema precedes the default search path. System schemas are hidden.",
+    "شِمای انتخابی پیش از مسیر پیش‌فرض جست‌وجو می‌شود. شِماهای سیستمی پنهان هستند.",
+);
+pub const SCHEMAS_TRUNCATED: Label = (
+    "Showing the first 1,000 schemas. Additional schemas are not listed.",
+    "۱۰۰۰ شِمای نخست نمایش داده شده است. شِماهای بیشتر در فهرست نیستند.",
+);

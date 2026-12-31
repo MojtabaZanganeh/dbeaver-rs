@@ -75,9 +75,8 @@ pub(super) fn read(
     tx: &mut Transaction<'_>,
     name: &str,
 ) -> Result<TableStructure, DbError> {
-    // A fresh read-only transaction has performed only SET commands so far. All
-    // metadata queries must see the same catalog snapshot, including during DDL.
-    tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")?;
+    // The caller starts REPEATABLE READ before schema validation, so every
+    // catalog query observes the same snapshot, including during concurrent DDL.
     let mut budget = Budget {
         rows: ROW_LIMIT,
         bytes: MAX_BYTES,

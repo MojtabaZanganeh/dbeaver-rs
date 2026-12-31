@@ -99,9 +99,14 @@ pub fn StructureDialog(s: Workspace) -> impl IntoView {
         let Some(name) = s.structure.get() else {
             return;
         };
+        let schema = s.schema.get_untracked();
+        let context = s.generation.get_untracked();
         spawn_local(async move {
-            let result = bridge::structure(name).await;
-            if generation.try_get_untracked() == Some(ticket) && is_open() {
+            let result = bridge::structure(name, schema.as_deref()).await;
+            if generation.try_get_untracked() == Some(ticket)
+                && s.generation.try_get_untracked() == Some(context)
+                && is_open()
+            {
                 response.set(Some(result.map(Arc::new)));
             }
         });

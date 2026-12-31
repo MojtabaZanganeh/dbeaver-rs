@@ -293,3 +293,18 @@ footer {height:30px;flex:none;background:var(--rail);border-top:1px solid var(--
 thead .column-sort {padding:0;justify-content:space-between;width:100%;font:inherit;gap:8px}
 thead .column-sort span {opacity:.45;font:12px var(--ui)}
 thead th:not([aria-sort=none]) .column-sort span,thead .column-sort:hover span {opacity:1;color:var(--accent)}
+
+/* Native schema options retain exact identifiers and keyboard navigation in both languages. */
+.schema-picker {margin:0 14px 8px;min-width:0}
+.schema-picker>label {display:block;font-size:11.5px;font-weight:600;margin-bottom:5px;color:var(--muted)}
+.schema-control {display:flex;align-items:center;position:relative;min-width:0;background:var(--canvas);border:1px solid var(--line);border-radius:7px}
+.schema-control>.icon {position:absolute;inset-inline-start:10px;width:14px;color:var(--accent);pointer-events:none}
+.schema-control>.icon:last-child {inset-inline-start:auto;inset-inline-end:9px;width:12px;color:var(--muted)}
+.schema-control select {appearance:none;min-width:0;width:100%;height:34px;padding:5px 29px;font:11.5px var(--mono);color:var(--ink);background:transparent;border:none;border-radius:6px;cursor:pointer;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.schema-control option {color:var(--ink);background:var(--canvas);direction:ltr}
+.schema-control select:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.schema-control select:disabled {opacity:.55;cursor:not-allowed}
+.schema-picker p {margin-top:6px;font-size:10.5px;line-height:1.7;color:var(--muted)}
+.schema-picker p.schema-warning {color:var(--warm)}
+:root[lang=fa] .schema-picker>label {font-size:12px}
+:root[lang=fa] .schema-picker p {font-size:11px}

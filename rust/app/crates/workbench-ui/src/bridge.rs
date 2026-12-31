@@ -2,7 +2,7 @@
 //! Only serializable application data crosses the WebView boundary.
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
-use workbench_types::{QueryResult, TableInfo};
+use workbench_types::{QueryResult, SchemaList, TableInfo};
 
 #[wasm_bindgen]
 extern "C" {
@@ -11,8 +11,17 @@ extern "C" {
 }
 
 #[derive(Serialize)]
+struct Sql<'a> {
+    sql: &'a str,
+}
+#[derive(Serialize)]
 struct Execute<'a> {
     sql: &'a str,
+    schema: Option<&'a str>,
+}
+#[derive(Serialize)]
+struct Schema<'a> {
+    schema: Option<&'a str>,
 }
 #[derive(Serialize)]
 struct Export<'a> {
@@ -36,18 +45,25 @@ async fn call<T: DeserializeOwned>(command: &str, args: impl Serialize) -> Resul
     serde_wasm_bindgen::from_value(response).map_err(|e| e.to_string())
 }
 
-pub async fn execute(sql: &str) -> Result<QueryResult, String> {
-    call("execute_sql", Execute { sql }).await
+pub async fn execute(sql: &str, schema: Option<&str>) -> Result<QueryResult, String> {
+    call("execute_sql", Execute { sql, schema }).await
 }
-pub async fn inspect() -> Result<Vec<TableInfo>, String> {
-    call("inspect_database", Empty {}).await
+pub async fn inspect(schema: Option<&str>) -> Result<Vec<TableInfo>, String> {
+    call("inspect_database", Schema { schema }).await
+}
+pub async fn schemas() -> Result<SchemaList, String> {
+    call("list_schemas", Empty {}).await
 }
 #[derive(Serialize)]
-struct Structure {
+struct Structure<'a> {
     name: String,
+    schema: Option<&'a str>,
 }
-pub async fn structure(name: String) -> Result<workbench_types::TableStructure, String> {
-    call("table_structure", Structure { name }).await
+pub async fn structure(
+    name: String,
+    schema: Option<&str>,
+) -> Result<workbench_types::TableStructure, String> {
+    call("table_structure", Structure { name, schema }).await
 }
 pub async fn cancel() -> Result<(), String> {
     call("cancel_query", Empty {}).await
@@ -124,5 +140,5 @@ pub async fn open_script() -> Result<Option<Script>, String> {
     call("open_script", Empty {}).await
 }
 pub async fn save_script(sql: &str) -> Result<Option<String>, String> {
-    call("save_script", Execute { sql }).await
+    call("save_script", Sql { sql }).await
 }

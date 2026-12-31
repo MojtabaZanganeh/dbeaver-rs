@@ -1,12 +1,13 @@
 // Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
 //! PostgreSQL read-only explorer using the native PostgreSQL protocol.
 #![forbid(unsafe_code)]
+mod schemas;
 mod structure;
 
 use native_tls::TlsConnector;
 use postgres::{
-    CancelToken, Client, Config, NoTls, SimpleQueryMessage, Transaction, config::SslMode,
-    types::Type,
+    CancelToken, Client, Config, IsolationLevel, NoTls, SimpleQueryMessage, Transaction,
+    config::SslMode, types::Type,
 };
 use postgres_native_tls::MakeTlsConnector;
 use std::{
@@ -15,7 +16,7 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo, TableStructure};
+use workbench_types::{CellValue, ColumnInfo, QueryResult, SchemaList, TableInfo, TableStructure};
 
 const ROW_LIMIT: usize = 1_000;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -84,18 +85,34 @@ impl PostgresSession {
         })?;
         Ok(session)
     }
+    pub fn schemas(&self) -> Result<SchemaList, DbError> {
+        self.run(schemas::list)
+    }
     pub fn inspect(&self) -> Result<Vec<TableInfo>, DbError> {
-        self.run(inspect_schema)
+        self.inspect_in(None)
+    }
+    pub fn inspect_in(&self, schema: Option<&str>) -> Result<Vec<TableInfo>, DbError> {
+        self.run_in(schema, false, inspect_schema)
     }
     pub fn structure(&self, name: &str) -> Result<TableStructure, DbError> {
+        self.structure_in(name, None)
+    }
+    pub fn structure_in(
+        &self,
+        name: &str,
+        schema: Option<&str>,
+    ) -> Result<TableStructure, DbError> {
         if name.is_empty() || name.contains('\0') || name.len() > MAX_SQL_BYTES {
             return Err(failure(
                 "Provide a PostgreSQL object name without NUL characters.",
             ));
         }
-        self.run(|tx| structure::read(self, tx, name))
+        self.run_in(schema, true, |tx| structure::read(self, tx, name))
     }
     pub fn execute(&self, sql: &str) -> Result<QueryResult, DbError> {
+        self.execute_in(sql, None)
+    }
+    pub fn execute_in(&self, sql: &str, schema: Option<&str>) -> Result<QueryResult, DbError> {
         if sql.trim().is_empty() || sql.contains('\0') {
             return Err(failure(
                 "Enter one PostgreSQL query without NUL characters.",
@@ -105,7 +122,7 @@ impl PostgresSession {
             return Err(failure("SQL exceeds the 1 MiB limit."));
         }
         let started = Instant::now();
-        self.run(|tx| self.read_query(tx, sql, started))
+        self.run_in(schema, false, |tx| self.read_query(tx, sql, started))
     }
     pub fn cancel_query(&self) -> Result<(), DbError> {
         let token = {
@@ -139,6 +156,15 @@ impl PostgresSession {
         &self,
         job: impl FnOnce(&mut Transaction<'_>) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
+        self.run_in(None, false, job)
+    }
+    fn run_in<T>(
+        &self,
+        schema: Option<&str>,
+        snapshot: bool,
+        job: impl FnOnce(&mut Transaction<'_>) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        schemas::validate_name(schema)?;
         {
             let mut active = self.lock()?;
             if active.is_some() {
@@ -149,7 +175,7 @@ impl PostgresSession {
                 token: None,
             });
         }
-        let result = self.with_connection(job);
+        let result = self.with_connection(schema, snapshot, job);
         // End the operation and observe the final cancellation flag under one lock.
         if self.lock()?.take().is_some_and(|run| run.cancelled) {
             return Err(failure("The query was cancelled."));
@@ -158,6 +184,8 @@ impl PostgresSession {
     }
     fn with_connection<T>(
         &self,
+        schema: Option<&str>,
+        snapshot: bool,
         job: impl FnOnce(&mut Transaction<'_>) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         let mut client = self.open()?;
@@ -165,12 +193,23 @@ impl PostgresSession {
             run.token = Some(client.cancel_token());
         }
         self.check_cancelled()?;
-        let mut tx = client.build_transaction().read_only(true).start()?;
+        let isolation = if snapshot {
+            IsolationLevel::RepeatableRead
+        } else {
+            IsolationLevel::ReadCommitted
+        };
+        let mut tx = client
+            .build_transaction()
+            .read_only(true)
+            .isolation_level(isolation)
+            .start()?;
         tx.batch_execute(
             "SET LOCAL statement_timeout = '30s'; SET LOCAL lock_timeout = '5s';
             SET LOCAL idle_in_transaction_session_timeout = '45s'; SET LOCAL bytea_output = 'hex';
             SET LOCAL extra_float_digits = 3; SET LOCAL DateStyle = 'ISO, YMD';",
         )?;
+        self.check_cancelled()?;
+        schemas::apply(&mut tx, schema)?;
         self.check_cancelled()?;
         let result = job(&mut tx);
         // Never reuse this connection even if the statement aborts the transaction.

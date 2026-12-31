@@ -32,3 +32,14 @@ CREATE SEQUENCE ci_sequence;
 GRANT USAGE ON SCHEMA public TO ci_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO ci_reader;
 GRANT USAGE, SELECT ON SEQUENCE ci_sequence TO ci_reader;
+
+-- Separate synthetic schemas exercise same-name resolution and changing permissions.
+CREATE SCHEMA "شما ""A,B""";
+CREATE TABLE "شما ""A,B""".ci_accounts ("نام schema" text, amount bigint);
+INSERT INTO "شما ""A,B""".ci_accounts VALUES ('دادهٔ شمای دوم', 42);
+CREATE SCHEMA ci_schema_revoked;
+CREATE TABLE ci_schema_revoked.ci_probe (id integer);
+CREATE SCHEMA ci_hidden;
+CREATE TABLE ci_hidden.ci_hidden_object (id integer);
+GRANT USAGE ON SCHEMA "شما ""A,B""", ci_schema_revoked TO ci_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA "شما ""A,B""", ci_schema_revoked TO ci_reader;
