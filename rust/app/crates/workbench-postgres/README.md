@@ -1,0 +1,13 @@
+# PostgreSQL explorer
+
+The headless Rust adapter uses the PostgreSQL wire protocol. The calling desktop keeps credentials in memory and must call the synchronous methods on background workers, including cancellation. The adapter neither persists credentials nor emits connection notices. The TLS connector verifies the server certificate and hostname using the platform trust store. An explicit plaintext request is valid only for a numeric loopback address. The adapter pins that address for the connection.
+
+Each request connects afresh. PostgreSQL enforces a read-only transaction. The server parses a single query and a cursor declaration using its extended protocol. The adapter only executes the declaration and internal statement timeouts and FETCH commands. The original query string never reaches the simple-query protocol. All requests roll back and drop the connection, including operations that change session settings. This trades connection latency for isolation between queries.
+
+The navigator reads tables, partitioned tables, foreign tables, views and materialized views with SELECT privileges in the current schema. Metadata includes visible column names, type descriptions, nullability and primary keys. The navigator fails explicitly beyond 16,384 metadata records. The grid preserves integral and NUMERIC strings, NULL, Unicode, and hexadecimal bytea. Other types use PostgreSQL text representations. It displays up to 1,000 records with a truncation flag. The in-memory result budget is 8 MiB. The driver may transiently buffer a larger individual field or batch of 16 rows before the adapter can reject it.
+
+The application accepts one cursor-compatible statement without unbound parameters. DDL, DML, transaction commands, utility commands and multiple statements are unsupported. PostgreSQL read-only access does not guarantee that external functions have no side effects. Use a database role with only the required read permissions. Login uses an 8-second TCP connect timeout. Server statements have a 30-second timeout and a 5-second lock timeout. Each FETCH receives the remaining time from the original 30-second query budget. At most one extra row is read to detect truncation. Network handshakes and transport stalls are outside the server's statement timer.
+
+## Hosted verification
+
+Run `cargo test --locked -p workbench-postgres` from the workspace. For the integration test, set `WORKBENCH_PG_TEST=1`, `PGHOST=127.0.0.1`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` on a disposable PostgreSQL service. This test creates and drops one uniquely named fixture table through the setup connection. The adapter itself remains read-only. Remote TLS and other PostgreSQL versions require separate integration coverage.

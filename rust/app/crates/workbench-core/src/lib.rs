@@ -1,5 +1,6 @@
 // Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0.
 //! Headless SQLite workspace with a disposable demo and explicit file transactions.
+mod structure;
 use rusqlite::{Batch, Connection, InterruptHandle, types::ValueRef};
 use rusqlite::{
     OpenFlags,
@@ -20,7 +21,7 @@ use std::{
     io::{self, Read},
     path::Path,
 };
-pub use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo};
+pub use workbench_types::{CellValue, ColumnInfo, QueryResult, TableInfo, TableStructure};
 
 const MAX_ROWS: usize = 1_000;
 const MAX_SQL_BYTES: usize = 1_048_576;
@@ -57,7 +58,7 @@ impl fmt::Display for DbError {
             Self::EmptySql => f.write_str("Enter a SQL statement."),
             Self::MultipleStatements => f.write_str("Execute one SQL statement at a time in this preview."),
             Self::SqlTooLarge => f.write_str("SQL exceeds the 1 MiB preview limit."),
-            Self::ResultTooLarge => f.write_str("Result exceeds the 8 MiB preview limit; select fewer or smaller values."),
+            Self::ResultTooLarge => f.write_str("Result exceeds the preview limit (8 MiB or 1,000 metadata entries)."),
             Self::InvalidUtf8 => f.write_str("SQLite returned text that is not valid UTF-8; use a BLOB cast to inspect its bytes."),
         }
     }

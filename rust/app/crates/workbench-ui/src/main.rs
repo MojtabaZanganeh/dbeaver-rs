@@ -3,7 +3,9 @@
 mod bridge;
 mod grid;
 mod messages;
+mod postgres;
 mod state;
+mod structure;
 mod syntax;
 
 use crate::{
@@ -28,6 +30,7 @@ fn Icon(name: &'static str) -> impl IntoView {
         }
         "confirm" => "m4 12 5 5L20 6",
         "undo" => "M9 5 3 11l6 6m-6-6h10a7 7 0 0 1 7 7",
+        "save" => "M4 3h12l5 5v13H3V3h1M7 3v6h9V3M7 21v-8h10v8",
         "write" => "M14 5l5 5M4 20l5-1L21 7l-5-5L4 14z",
         "down" => "m5 9 7 7 7-7",
         "file" => "M3 19V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v3M3 19l3-8h16l-3 8H3Z",
@@ -59,6 +62,29 @@ fn Icon(name: &'static str) -> impl IntoView {
 #[component]
 fn App() -> impl IntoView {
     let s = Workspace::new();
+    let shortcuts =
+        window_event_listener(leptos::ev::keydown, move |ev: web_sys::KeyboardEvent| {
+            if ev.is_composing()
+                || ev.alt_key()
+                || ev.shift_key()
+                || !(ev.ctrl_key() || ev.meta_key())
+            {
+                return;
+            }
+            let code = ev.code();
+            if matches!(code.as_str(), "KeyO" | "KeyS") {
+                ev.prevent_default();
+                if ev.repeat() || postgres::is_open() || structure::is_open() {
+                    return;
+                }
+                if code == "KeyO" {
+                    s.open_script();
+                } else {
+                    s.save_script();
+                }
+            }
+        });
+    on_cleanup(move || shortcuts.remove());
     s.run(false);
     view! {
         <div class="app" class:hide-nav=move || !s.navigator.get() class:hide-details=move || !s.inspector.get()>
@@ -86,8 +112,9 @@ fn App() -> impl IntoView {
                 <span class="status" class:busy=move ||s.locked() class:error=move ||s.error().is_some() || s.alert.with(Option::is_some)><i></i>{move ||s.label(if s.locked(){m::BUSY}else if s.error().is_some() || s.alert.with(Option::is_some){m::ERROR}else if s.exported.get(){m::EXPORTED}else{s.notice.get().unwrap_or(m::READY)})}</span>
                 <span class="footer-source"><bdi>{move ||s.name()}</bdi></span>
                 <span id="connection-mode" class="foot-mode" data-mode=move ||if s.writable.get(){"writable"}else if s.file(){"readonly"}else{"demo"}>{move ||s.label(s.mode())}</span>
-                <span class="end" dir="ltr">"SQLite  ·  UTF-8"</span>
+                <span class="end" dir="ltr"><span id="connection-engine">{move ||s.engine()}</span>"  ·  UTF-8"</span>
             </footer>
+            <structure::StructureDialog s=s />
         </div>
     }
 }
@@ -98,7 +125,7 @@ fn Navigator(s: Workspace) -> impl IntoView {
         <aside class="navigator" aria-label=s.tr(m::SOURCE)>
             <div class="section-title"><h2>{s.tr(m::SOURCE)}</h2><button class="icon-btn" disabled=move ||s.locked() aria-label=s.tr(m::REFRESH) title=s.tr(m::REFRESH) on:click=move |_|s.refresh()><Icon name="refresh" /></button></div>
             <label class="search"><Icon name="search" /><input type="search" placeholder=s.tr(m::SEARCH) aria-label=s.tr(m::SEARCH) prop:value=move ||s.objects.get() on:input=move |ev|s.objects.set(event_target_value(&ev)) /></label>
-            <div class="connection"><span class="db-icon"><Icon name="database" /></span><div><strong><bdi>{move ||s.name()}</bdi></strong><small dir="ltr">"SQLite · main"</small></div></div>
+            <div class="connection"><span class="db-icon"><Icon name="database" /></span><div><strong><bdi>{move ||s.name()}</bdi></strong><small dir="ltr">{move ||if s.postgres.get(){"PostgreSQL"}else{"SQLite · main"}}</small></div></div>
             <div class="tree">
                 {move || {
                     let filter=s.objects.get().to_lowercase();
@@ -116,7 +143,7 @@ fn Navigator(s: Workspace) -> impl IntoView {
                     (groups,empty)
                 }}
             </div>
-            <div class="db-note"><div><Icon name="info" /><span>{move ||s.label(if s.transaction.get()==Some(true){m::SWITCH_LOCK}else if s.writable.get(){m::WRITABLE_NOTE}else if s.file(){m::FILE_NOTE}else{m::DEMO_NOTE})}</span></div>
+            <div class="db-note"><div><Icon name="info" /><span>{move ||s.label(if s.transaction.get()==Some(true){m::SWITCH_LOCK}else if s.postgres.get(){m::PG_NOTE}else if s.writable.get(){m::WRITABLE_NOTE}else if s.file(){m::FILE_NOTE}else{m::DEMO_NOTE})}</span></div>
                 <button id="reset-demo" disabled=move ||s.switch_locked() on:click=move |_|s.change_database(ConnectionAction::Sample)><Icon name="refresh" />{move ||s.label(if s.file(){m::TO_DEMO}else{m::RESET})}</button>
             </div>
         </aside>
@@ -132,11 +159,13 @@ fn ObjectNode(s: Workspace, table: TableInfo) -> impl IntoView {
         "table"
     };
     let name = table.name.clone();
+    let structure_name = table.name.clone();
     view! {
         <div class="object">
             <div class="object-line">
                 <button class="icon-btn expand" aria-expanded=move ||expanded.get().to_string() aria-label=s.tr(m::SHOW_COLUMNS) title=s.tr(m::SHOW_COLUMNS) on:click=move |_|expanded.update(|v|*v=!*v)><Icon name="next" /></button>
                 <button class="table-name" title=s.tr(m::PREVIEW) disabled=move ||s.locked() on:click=move |_|s.preview(name.clone())><Icon name=icon /><bdi dir="ltr">{table.name}</bdi></button>
+                <button class="icon-btn show-structure" aria-label=s.tr(m::STRUCTURE) title=s.tr(m::STRUCTURE) hidden=move ||s.postgres.get() disabled=move ||s.locked() on:click=move |_|structure::open(s,structure_name.clone())><Icon name="details" /></button>
             </div>
             <div class="columns" hidden=move ||!expanded.get()>
                 {table.columns.into_iter().map(|c|view!{<div class="field">{c.primary_key.then(||view!{<Icon name="key" />})}<bdi dir="ltr">{c.name}</bdi><small dir="ltr">{c.data_type}</small></div>}).collect_view()}
@@ -158,6 +187,7 @@ fn Tabs(s: Workspace) -> impl IntoView {
                         let name=t.title.clone();
                         view! {
                             <div class="tab" class:active=move ||s.active.get()==i>
+                                <span class="unsaved" title=s.tr(m::SCRIPT_CHANGED) aria-label=s.tr(m::SCRIPT_CHANGED) hidden=move ||!s.modified(i)></span>
                                 <button role="tab" class="tab-link" aria-selected=move ||(s.active.get()==i).to_string() disabled=move ||s.locked() on:click=move |_|s.switch(i)><Icon name="code" /><bdi>{move ||name.clone().unwrap_or_else(||format!("{} {id}",s.label(m::QUERY)))}</bdi></button>
                                 {can_close.then(||view!{<button class="icon-btn" aria-label=s.tr(m::CLOSE) disabled=move ||s.locked() on:click=move |_|s.close(i)><Icon name="close" /></button>})}
                             </div>
@@ -166,6 +196,10 @@ fn Tabs(s: Workspace) -> impl IntoView {
                 })}
             </div>
             <button class="icon-btn" aria-label=s.tr(m::NEW) title=s.tr(m::NEW) disabled=move ||s.locked() on:click=move |_|s.add(None,String::new())><Icon name="add" /></button>
+            <div class="script-tools">
+                <button id="open-script" class="icon-btn" aria-keyshortcuts="Control+O" aria-label=s.tr(m::OPEN_SCRIPT) title=s.tr(m::OPEN_SCRIPT) disabled=move ||s.locked() on:click=move |_|s.open_script()><Icon name="file" /></button>
+                <button id="save-script" class="icon-btn" aria-keyshortcuts="Control+S" aria-label=s.tr(m::SAVE_SCRIPT) title=s.tr(m::SAVE_SCRIPT) disabled=move ||s.locked() on:click=move |_|s.save_script()><Icon name="save" /></button>
+            </div>
         </div>
     }
 }
@@ -232,7 +266,11 @@ fn DatabasePicker(s: Workspace) -> impl IntoView {
                 <button id="open-writable" disabled=move ||s.switch_locked() on:click=move |_|choose(ConnectionAction::Edit)>
                     <Icon name="write" /><span><strong>{s.tr(m::EDIT_FILE)}</strong><small>{s.tr(m::EDIT_NOTE)}</small></span>
                 </button>
+                <button class="pg-choice" id="open-postgres" disabled=move ||s.switch_locked() on:click=move |_|{expanded.set(false);postgres::open();}>
+                    <Icon name="database" /><span><strong>{s.tr(m::POSTGRES)}</strong><small>{s.tr(m::PG_DESC)}</small></span>
+                </button>
             </div>
+            <postgres::PostgresPicker s=s />
         </div>
     }
 }
@@ -240,7 +278,7 @@ fn DatabasePicker(s: Workspace) -> impl IntoView {
 #[component]
 fn TransactionTools(s: Workspace) -> impl IntoView {
     view! {
-        <div id="transaction-state" data-active=move ||match s.transaction.get(){Some(true)=>"true",Some(false)=>"false",None=>"unknown"}>
+        <div id="transaction-state" hidden=move ||s.postgres.get() data-active=move ||match s.transaction.get(){Some(true)=>"true",Some(false)=>"false",None=>"unknown"}>
             <button id="begin-transaction" class="subtle" hidden=move ||s.transaction.get()!=Some(false) || (s.file() && !s.writable.get())
                 disabled=move ||s.locked() title=s.tr(m::BEGIN_HINT) on:click=move |_|s.transact(Transaction::Begin)>{s.tr(m::BEGIN)}</button>
             <button class="subtle" hidden=move ||s.transaction.get().is_some() disabled=move ||s.locked() on:click=move |_|s.refresh()>

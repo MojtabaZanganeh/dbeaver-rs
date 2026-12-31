@@ -51,6 +51,41 @@ jobs:
           java -version
           python3 rust/oracle/compare.py
 
+  postgres:
+    name: PostgreSQL integration and cancellation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_ci_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: rust/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - name: Lint PostgreSQL adapter
+        run: cargo clippy --locked -p workbench-postgres --all-targets -- -D warnings
+      - name: Exercise a disposable PostgreSQL instance
+        env:
+          WORKBENCH_PG_TEST: '1'
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: postgres
+          PGPASSWORD: disposable_ci_only
+          PGDATABASE: postgres
+        run: cargo test --locked -p workbench-postgres
+
   desktop:
     name: Windows x64 portable build
     runs-on: windows-2025

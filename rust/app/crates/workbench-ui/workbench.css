@@ -1,11 +1,19 @@
 /* Copyright 2026 DBeaver RS contributors. Licensed under Apache-2.0. */
+@font-face {
+  font-family:Vazirmatn;
+  font-style:normal;
+  font-weight:100 900;
+  font-display:swap;
+  src:url('/fonts/Vazirmatn.woff2') format('woff2');
+  unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+200C-200D,U+FB50-FDFF,U+FE70-FEFF;
+}
 :root {
   color-scheme: dark;
   --bg:#0a1018; --canvas:#101923; --rail:#121e2b; --raised:#1a2938; --line:#293a4b;
   --soft:#1e2d3d; --ink:#e7eef6; --muted:#9aafc3; --hint:#7990a9;
   --accent:#5de2c1; --accent-rgb:93,226,193; --on-accent:#06352d;
   --blue:#98c6ff; --warm:#f2bf87; --purple:#c5aff7; --error:#ff9c98;
-  --ui:'Segoe UI Variable Text','Segoe UI',Tahoma,Arial,sans-serif;
+  --ui:Vazirmatn,'Segoe UI Variable Text','Segoe UI',Tahoma,Arial,sans-serif;
   --mono:'Cascadia Code','Cascadia Mono',Consolas,'Liberation Mono',monospace;
   --nav-width:clamp(216px,19vw,296px); --inspect-width:clamp(210px,18vw,278px);
 }
@@ -16,7 +24,7 @@
   --accent:#007962; --accent-rgb:0,121,98; --on-accent:#fff;
   --blue:#28649f; --warm:#965810; --purple:#7041a8; --error:#af302c;
 }
-:root[lang="fa"] { --ui:Tahoma,'Segoe UI',Arial,sans-serif; }
+:root[lang="fa"] { --ui:Vazirmatn,Tahoma,'Segoe UI',Arial,sans-serif; }
 * {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 [hidden] {display:none!important}
 body {margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 var(--ui);overflow:hidden}
@@ -244,3 +252,44 @@ footer {height:30px;flex:none;background:var(--rail);border-top:1px solid var(--
   #transaction-state .subtle .icon {display:none}
   .tx-status {margin-inline-end:0}
 }
+
+/* Scripts and native PostgreSQL connection picker. */
+.script-tools {display:flex;align-items:center;margin-inline-start:auto;gap:3px;border-inline-start:1px solid var(--line);padding-inline-start:8px;flex:none}
+.unsaved {position:absolute;inset-inline-start:4px;top:calc(50% - 3px);width:6px;height:6px;border-radius:50%;background:var(--warm)}
+.pg-choice {border-top:1px solid var(--line);margin-top:5px}
+.pg-choice .icon {color:var(--blue)}
+#postgres-dialog {width:min(480px,calc(100vw - 50px));max-height:calc(100dvh - 40px);overflow:auto;border:1px solid var(--line);border-radius:15px;background:var(--canvas);color:var(--ink);box-shadow:0 20px 80px #03091152;padding:0}
+#postgres-dialog::backdrop {background:#03091172;backdrop-filter:blur(3px)}
+#postgres-dialog form {display:flex;flex-direction:column}
+.pg-head,.pg-actions,.pg-transport>div,.pg-transport label {display:flex;align-items:center;gap:10px}
+.pg-head {padding:20px 22px;background:var(--rail);border-bottom:1px solid var(--line)}
+.pg-head .db-icon {width:39px;height:39px}
+.pg-head .icon-btn {margin-inline-start:auto}
+.pg-head h2 {font-size:15px;line-height:1.7}
+.pg-head p,.pg-transport small {font-size:11.5px;color:var(--muted);line-height:1.75}
+#postgres-dialog fieldset {display:grid;gap:13px;padding:20px 22px;border:none;min-width:0;margin:0}
+#postgres-dialog fieldset:disabled {opacity:.65}
+.pg-endpoint {display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:13px}
+#postgres-dialog label {font-weight:500;font-size:12px;min-width:0}
+#postgres-dialog input:not([type=checkbox]) {display:block;margin-top:5px;width:100%;height:35px;padding:5px 9px;border-radius:6px;background:var(--rail);border:1px solid var(--line);font:13px var(--mono)}
+.pg-transport {background:var(--rail);border:1px solid var(--line);border-radius:8px;padding:11px 13px;line-height:1.65}
+.pg-transport>div {font-size:12px;color:var(--accent);margin-bottom:7px}
+.pg-transport>div.warning {color:var(--warm)}
+.pg-transport label {cursor:pointer}
+.pg-transport label:has(:disabled) {color:var(--muted);cursor:not-allowed}
+.pg-transport small {display:block;margin-inline-start:25px;margin-top:3px}
+#pg-loopback {accent-color:var(--accent);margin:0;width:15px;height:15px}
+#pg-error {color:var(--error);margin:0 22px 15px;font-size:12px;line-height:1.8}
+.pg-actions {justify-content:flex-end;padding:14px 22px;background:var(--rail);border-top:1px solid var(--line)}
+.pg-actions .run {margin-inline-start:0;min-width:95px}
+@media (max-height:720px) {
+  .pg-head {padding-block:11px}
+  #postgres-dialog fieldset {padding-block:13px;gap:8px}
+  .pg-transport {padding-block:8px}
+  .pg-actions {padding-block:10px}
+}
+:root[lang=fa] :is(button,input,h2) {font-size:13px}
+:root[lang=fa] .db-note {font-size:12px}
+thead .column-sort {padding:0;justify-content:space-between;width:100%;font:inherit;gap:8px}
+thead .column-sort span {opacity:.45;font:12px var(--ui)}
+thead th:not([aria-sort=none]) .column-sort span,thead .column-sort:hover span {opacity:1;color:var(--accent)}

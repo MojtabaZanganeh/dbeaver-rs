@@ -14,10 +14,14 @@ use std::{
 };
 use tauri::{Manager, State, WindowEvent};
 
+mod connections;
 mod prompts;
-use workbench_core::{CellValue, Database, QueryResult, TableInfo};
+mod scripts;
+use connections::Connections;
+use workbench_core::{CellValue, Database, QueryResult, TableInfo, TableStructure};
+use workbench_postgres::ConnectOptions;
 
-type Session = Arc<Database>;
+type Session = Arc<Connections>;
 
 async fn background<T, F>(job: F) -> Result<T, String>
 where
@@ -32,24 +36,57 @@ where
 #[tauri::command]
 async fn execute_sql(db: State<'_, Session>, sql: String) -> Result<QueryResult, String> {
     let session = Arc::clone(db.inner());
-    background(move || session.execute(&sql).map_err(|e| e.to_string())).await
+    background(move || session.execute(&sql)).await
 }
 
 #[tauri::command]
 async fn inspect_database(db: State<'_, Session>) -> Result<Vec<TableInfo>, String> {
     let session = Arc::clone(db.inner());
-    background(move || session.inspect().map_err(|e| e.to_string())).await
+    background(move || session.inspect()).await
+}
+
+#[tauri::command]
+async fn table_structure(db: State<'_, Session>, name: String) -> Result<TableStructure, String> {
+    let session = Arc::clone(db.inner());
+    background(move || session.structure(&name)).await
 }
 
 #[tauri::command]
 async fn reset_demo(db: State<'_, Session>) -> Result<(), String> {
     let session = Arc::clone(db.inner());
-    background(move || session.reset_demo().map_err(|e| e.to_string())).await
+    background(move || session.reset_demo()).await
 }
 
 #[tauri::command]
-fn cancel_query(db: State<'_, Session>) -> Result<(), String> {
-    db.cancel_query().map_err(|e| e.to_string())
+async fn cancel_query(db: State<'_, Session>) -> Result<(), String> {
+    let session = Arc::clone(db.inner());
+    background(move || session.cancel_query()).await
+}
+
+#[tauri::command]
+async fn connect_postgres(
+    db: State<'_, Session>,
+    host: String,
+    port: u16,
+    database: String,
+    user: String,
+    password: String,
+    allow_plain_loopback: bool,
+) -> Result<String, String> {
+    let session = Arc::clone(db.inner());
+    background(move || {
+        let label = format!("{database} @ {host}:{port}");
+        session.postgres(ConnectOptions {
+            host,
+            port,
+            database,
+            user,
+            password,
+            allow_plain_loopback,
+        })?;
+        Ok(label)
+    })
+    .await
 }
 
 #[derive(Default)]
@@ -99,32 +136,32 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         .set_buttons(rfd::MessageButtons::YesNo)
         .show()
         == rfd::MessageDialogResult::Yes;
-    if !discard || (transaction && session.rollback_transaction().is_err()) {
+    if !discard || (transaction && session.transaction(Database::rollback_transaction).is_err()) {
         api.prevent_close();
     }
 }
 
 #[tauri::command]
 fn transaction_active(db: State<'_, Session>) -> Result<bool, String> {
-    db.transaction_active().map_err(|e| e.to_string())
+    db.transaction_active()
 }
 
 #[tauri::command]
 async fn begin_transaction(db: State<'_, Session>) -> Result<(), String> {
     let session = Arc::clone(db.inner());
-    background(move || session.begin_transaction().map_err(|e| e.to_string())).await
+    background(move || session.transaction(Database::begin_transaction)).await
 }
 
 #[tauri::command]
 async fn commit_transaction(db: State<'_, Session>) -> Result<(), String> {
     let session = Arc::clone(db.inner());
-    background(move || session.commit_transaction().map_err(|e| e.to_string())).await
+    background(move || session.transaction(Database::commit_transaction)).await
 }
 
 #[tauri::command]
 async fn rollback_transaction(db: State<'_, Session>) -> Result<(), String> {
     let session = Arc::clone(db.inner());
-    background(move || session.rollback_transaction().map_err(|e| e.to_string())).await
+    background(move || session.transaction(Database::rollback_transaction)).await
 }
 
 enum FileAction {
@@ -165,12 +202,7 @@ async fn choose_sqlite(
             .ok_or("Invalid database filename")?
             .to_string_lossy()
             .into_owned();
-        match action {
-            FileAction::Read => session.open_read_only(&path),
-            FileAction::Edit => session.open_writable(&path),
-            FileAction::Create => session.create_new(&path),
-        }
-        .map_err(|e| e.to_string())?;
+        session.open_sqlite(&path, action)?;
         Ok(Some(name))
     })
     .await
@@ -270,6 +302,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("Demo data or metadata mismatch".into());
         }
         let folder = tempfile::tempdir()?;
+        scripts::smoke_test(folder.path())?;
         let csv = folder.path().join("result.csv");
         save_result(&csv, &result)?;
         if !std::fs::read_to_string(csv)?.contains("علی رضایی") {
@@ -293,12 +326,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     tauri::Builder::default()
-        .manage(Arc::new(db))
+        .manage(Arc::new(Connections::new(db)))
         .manage(EditorState::default())
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             execute_sql,
+            connect_postgres,
+            scripts::open_script,
+            scripts::save_script,
             inspect_database,
+            table_structure,
             reset_demo,
             cancel_query,
             open_database,

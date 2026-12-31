@@ -9,6 +9,8 @@ description = "Independent Rust database workbench"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+workbench-postgres = { path = "../crates/workbench-postgres" }
 workbench-core = { path = "../crates/workbench-core" }
 csv-export = { path = "../crates/csv-export" }
 tauri = { version = "2", features = [] }

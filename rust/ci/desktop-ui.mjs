@@ -91,6 +91,61 @@ try {
     await expect(rows.first()).toContainText('Nima Karimi');
     await page.screenshot({ path: join(screenshots, language + '-' + theme + '.png'), animations: 'disabled' });
   }
+  assert.ok(await page.evaluate(async () => (await document.fonts.load('13px Vazirmatn', 'فارسی')).length));
+  const structure = page.locator('#structure-dialog');
+  const structureContent = page.locator('#structure-content');
+  const showStructure = name => page.locator('.object').filter({
+    has: page.locator('.table-name').getByText(name, { exact: true }),
+  }).locator('.show-structure');
+  await showStructure('customers').click();
+  await expect(structure).toBeVisible();
+  await expect(structureContent.locator('tbody th').first()).toContainText('id');
+  await expect(structureContent).toContainText('INTEGER');
+  await page.locator('#structure-columns').press('End');
+  await expect(page.locator('#structure-ddl')).toBeFocused();
+  await expect(page.locator('#structure-ddl')).toHaveAttribute('aria-selected', 'true');
+  await expect(structureContent.locator('textarea')).toHaveValue(/CREATE TABLE customers/);
+  await page.keyboard.press('Control+S');
+  await expect(structure).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(structure).toBeHidden();
+  await expect(showStructure('customers')).toBeFocused();
+  await expect(editor).toHaveValue(draft);
+  await showStructure('orders').click();
+  await page.locator('#structure-keys').click();
+  await expect(structureContent).toContainText('customers (id)');
+  await page.screenshot({ path: join(screenshots, 'table-structure.png'), animations: 'disabled' });
+  await page.locator('#structure-close').click();
+  await showStructure('customer_summary').click();
+  await page.locator('#structure-indexes').click();
+  await expect(structureContent).toContainText('No indexes defined');
+  await page.locator('#structure-ddl').click();
+  await expect(structureContent.locator('textarea')).toHaveValue(/CREATE VIEW customer_summary/);
+  await page.keyboard.press('Escape');
+  await expect(structure).toBeHidden();
+  const idHeader = page.locator('#result-grid thead th').nth(1);
+  for (const [direction, id] of [['ascending', '1'], ['descending', '6'], ['none', '3']]) {
+    await idHeader.getByRole('button').click();
+    await expect(idHeader).toHaveAttribute('aria-sort', direction);
+    await expect(rows.first().locator('.integer').first()).toHaveText(id);
+  }
+  await page.locator('#database-actions').click();
+  await page.locator('#open-postgres').click();
+  await expect(page.locator('#postgres-dialog')).toBeVisible();
+  const local = page.locator('#pg-loopback');
+  await expect(local).toBeDisabled();
+  await page.locator('#pg-host').fill('127.0.0.1');
+  await local.check();
+  await page.locator('#pg-host').fill('db.example.com');
+  await expect(local).not.toBeChecked();
+  await expect(local).toBeDisabled();
+  await page.screenshot({ path: join(screenshots, 'pg-connection.png'), animations: 'disabled' });
+  const password = page.locator('#pg-password');
+  await password.fill('temporary-test-value');
+  await password.press('Escape');
+  await expect(page.locator('#postgres-dialog')).toBeHidden();
+  await expect(password).toHaveValue('');
+  await expect(editor).toHaveValue(draft);
   await tabs.nth(1).click();
   await expect(editor).toHaveValue(/customer_summary/);
   await tabs.first().click();

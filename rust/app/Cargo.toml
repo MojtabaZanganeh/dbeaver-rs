@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/workbench-types", "crates/workbench-core", "crates/csv-export", "crates/workbench-ui", "src-tauri"]
+members = ["crates/workbench-types", "crates/workbench-core", "crates/workbench-postgres", "crates/csv-export", "crates/workbench-ui", "src-tauri"]
 default-members = ["crates/workbench-core", "crates/csv-export"]
 
 [workspace.package]

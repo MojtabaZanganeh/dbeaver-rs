@@ -138,3 +138,58 @@ pub const ROLLBACK_HINT: Label = (
 );
 pub const COMMITTED: Label = ("Transaction committed", "تراکنش ثبت شد");
 pub const ROLLED_BACK: Label = ("Transaction rolled back", "تراکنش بازگردانده شد");
+
+pub const POSTGRES: Label = ("Connect to PostgreSQL", "اتصال به PostgreSQL");
+pub const PG_DESC: Label = (
+    "Browse a schema and run read-only queries.",
+    "مرور ساختار و اجرای پرس‌وجوهای فقط‌خواندنی.",
+);
+pub const PG_NOTE: Label = (
+    "Each SELECT runs in a separate read-only transaction. The navigator lists the current schema.",
+    "هر دستور SELECT در یک تراکنش فقط‌خواندنی مجزا اجرا می‌شود. ساختار شِمای جاری در فهرست آمده است.",
+);
+pub const PG_PROMPT: Label = (
+    "Connecting will discard changes to the sample database. Continue?",
+    "با اتصال، تغییرات پایگاه نمونه پاک می‌شود. ادامه می‌دهید؟",
+);
+pub const PG_HOST: Label = ("Host", "میزبان");
+pub const PG_PORT: Label = ("Port", "درگاه");
+pub const PG_DATABASE: Label = ("Database", "پایگاه داده");
+pub const PG_USER: Label = ("Username", "نام کاربری");
+pub const PG_PASSWORD: Label = ("Password", "گذرواژه");
+pub const PG_TLS: Label = (
+    "TLS verifies the server certificate and host name.",
+    "گواهی سرور و نام میزبان با TLS بررسی می‌شوند.",
+);
+pub const PG_PLAIN: Label = (
+    "Allow an unencrypted local connection",
+    "اجازهٔ اتصال محلی بدون رمزنگاری",
+);
+pub const PG_PLAIN_NOTE: Label = (
+    "Only for numeric loopback addresses such as 127.0.0.1 or ::1.",
+    "فقط برای نشانی‌های عددی محلی مانند 127.0.0.1 یا ::1.",
+);
+pub const PG_FAILED: Label = (
+    "Connection failed. Check the server, credentials and TLS settings, then re-enter the password.",
+    "اتصال برقرار نشد. سرور، اطلاعات ورود و تنظیمات TLS را بررسی و گذرواژه را دوباره وارد کنید.",
+);
+pub const PG_INVALID: Label = (
+    "Enter a host, database, username and port from 1 to 65535.",
+    "میزبان، پایگاه داده، نام کاربری و درگاه بین ۱ تا ۶۵۵۳۵ را وارد کنید.",
+);
+pub const PG_CONNECT: Label = ("Connect", "اتصال");
+pub const PG_CONNECTING: Label = ("Connecting…", "در حال اتصال…");
+pub const DIALOG_CANCEL: Label = ("Cancel", "انصراف");
+pub const OPEN_SCRIPT: Label = ("Open SQL file · Ctrl+O", "باز کردن فایل SQL با Ctrl+O");
+pub const SAVE_SCRIPT: Label = ("Save SQL as… · Ctrl+S", "ذخیرهٔ SQL با نام دیگر با Ctrl+S");
+pub const SCRIPT_SAVED: Label = ("SQL file saved", "فایل SQL ذخیره شد");
+pub const SCRIPT_CHANGED: Label = ("Unsaved changes", "تغییرات ذخیره‌نشده");
+pub const PG_UNENCRYPTED: Label = (
+    "TLS is disabled for this local connection.",
+    "TLS برای این اتصال محلی غیرفعال است.",
+);
+pub const SORT_HINT: Label = (
+    "Sort loaded rows: ascending, descending, original order",
+    "مرتب‌سازی ردیف‌های بارگذاری‌شده: صعودی، نزولی، ترتیب اصلی",
+);
+pub const STRUCTURE: Label = ("Table structure", "ساختار جدول");

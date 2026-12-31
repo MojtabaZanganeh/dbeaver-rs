@@ -1,5 +1,10 @@
 //! Wire types shared by the native model and WebAssembly UI.
+mod compare;
+mod structure;
+
+pub use compare::compare_cells;
 use serde::{Deserialize, Serialize};
+pub use structure::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "lowercase")]
 pub enum CellValue {

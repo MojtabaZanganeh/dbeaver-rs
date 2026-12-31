@@ -11,6 +11,7 @@ const SUMMARY: &str =
     "SELECT name, city, orders, total_cents\nFROM customer_summary\nORDER BY orders DESC;";
 const SCHEMA: &str =
     "SELECT name, type\nFROM sqlite_schema\nWHERE type IN ('table', 'view')\nORDER BY name;";
+const POSTGRES_START: &str = "SELECT current_database() AS database_name,\n       current_schema() AS schema_name,\n       current_user AS user_name;";
 const LANGUAGE_KEY: &str = "rs.language";
 const THEME_KEY: &str = "rs.theme";
 
@@ -44,12 +45,22 @@ pub struct Tab {
     pub title: Option<String>,
     pub sql: String,
     initial_sql: String,
+    use_crlf: bool,
     pub result: Option<Arc<QueryResult>>,
     pub error: Option<String>,
 }
 impl Tab {
     fn new(id: usize, title: Option<String>, sql: String) -> Self {
+        // A native textarea normalizes line endings to LF. Keep uniform Windows files
+        // stable on save while selection offsets remain those of the editable buffer.
+        let use_crlf = sql.contains("\r\n") && !sql.replace("\r\n", "").contains(['\r', '\n']);
+        let sql = if sql.contains('\r') {
+            sql.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            sql
+        };
         Self {
+            use_crlf,
             id,
             title,
             initial_sql: sql.clone(),
@@ -66,6 +77,8 @@ pub struct Workspace {
     pub dark: RwSignal<bool>,
     pub filename: RwSignal<Option<String>>,
     pub writable: RwSignal<bool>,
+    pub postgres: RwSignal<bool>,
+    pub structure: RwSignal<Option<String>>,
     pub transaction: RwSignal<Option<bool>>,
     pub notice: RwSignal<Option<m::Label>>,
     before_transaction: RwSignal<bool>,
@@ -105,6 +118,8 @@ impl Workspace {
             dark: RwSignal::new(saved(THEME_KEY).as_deref() != Some("light")),
             filename: RwSignal::new(None),
             writable: RwSignal::new(false),
+            postgres: RwSignal::new(false),
+            structure: RwSignal::new(None),
             transaction: RwSignal::new(None),
             notice: RwSignal::new(None),
             before_transaction: RwSignal::new(false),
@@ -199,6 +214,13 @@ impl Workspace {
     }
     pub fn file(self) -> bool {
         self.filename.with(Option::is_some)
+    }
+    pub fn engine(self) -> &'static str {
+        if self.postgres.get() {
+            "PostgreSQL"
+        } else {
+            "SQLite"
+        }
     }
     pub fn mode(self) -> m::Label {
         if self.writable.get() {
@@ -300,6 +322,70 @@ impl Workspace {
         self.tabs.update(|tabs| tabs.push(Tab::new(id, title, sql)));
         self.activate(self.tabs.with_untracked(Vec::len) - 1);
     }
+    pub fn modified(self, index: usize) -> bool {
+        self.tabs.with(|tabs| {
+            tabs.get(index).is_some_and(|tab| {
+                if self.active.get() == index {
+                    self.draft.with(|draft| draft != &tab.initial_sql)
+                } else {
+                    tab.sql != tab.initial_sql
+                }
+            })
+        })
+    }
+    pub fn open_script(self) {
+        if self.busy.get_untracked().is_some() {
+            return;
+        }
+        self.alert.set(None);
+        self.notice.set(None);
+        self.busy.set(Some(Job::File));
+        spawn_local(async move {
+            let opened = bridge::open_script().await;
+            self.busy.set(None);
+            match opened {
+                Ok(Some(script)) => self.add(Some(script.name), script.sql),
+                Ok(None) => (),
+                Err(error) => self.alert.set(Some(error)),
+            }
+        });
+    }
+    pub fn save_script(self) {
+        if self.busy.get_untracked().is_some() {
+            return;
+        }
+        self.alert.set(None);
+        self.exported.set(false);
+        self.notice.set(None);
+        self.busy.set(Some(Job::File));
+        let index = self.active.get_untracked();
+        let sql = self.draft.get_untracked();
+        let crlf = self.tabs.with_untracked(|tabs| tabs[index].use_crlf);
+        spawn_local(async move {
+            let output = if crlf {
+                std::borrow::Cow::Owned(sql.replace('\n', "\r\n"))
+            } else {
+                std::borrow::Cow::Borrowed(sql.as_str())
+            };
+            match bridge::save_script(&output).await {
+                Ok(Some(name)) => {
+                    // The user can keep editing while the native picker is open.
+                    // Only the exact snapshot written to disk becomes the clean baseline.
+                    self.tabs.update(|tabs| {
+                        if let Some(tab) = tabs.get_mut(index) {
+                            tab.title = Some(name);
+                            tab.initial_sql = sql;
+                            tab.sql = self.draft.get_untracked();
+                        }
+                    });
+                    self.notice.set(Some(m::SCRIPT_SAVED));
+                }
+                Ok(None) => (),
+                Err(error) => self.alert.set(Some(error)),
+            }
+            self.busy.set(None);
+        });
+    }
     pub fn preview(self, name: String) {
         if self.busy.get_untracked().is_some() {
             return;
@@ -366,7 +452,13 @@ impl Workspace {
     async fn read_schema(self) {
         // Failed SQL may leave the transaction open or cause SQLite to roll it back.
         // Never infer this from the text of the statement or the last successful action.
-        match bridge::transaction_active().await {
+        let state = if self.postgres.get_untracked() {
+            // PostgreSQL executes each SELECT in an isolated read-only transaction.
+            Ok(false)
+        } else {
+            bridge::transaction_active().await
+        };
+        match state {
             Ok(active) => self.transaction.set(Some(active)),
             Err(error) => {
                 self.transaction.set(None);
@@ -443,6 +535,32 @@ impl Workspace {
             self.busy.set(None);
         });
     }
+    pub fn can_connect_postgres(self) -> bool {
+        if self.busy.get_untracked().is_some() || self.transaction.get_untracked() != Some(false) {
+            return false;
+        }
+        self.filename.with_untracked(Option::is_some)
+            || !self.changed.get_untracked()
+            || self.ask(m::PG_PROMPT)
+    }
+    pub fn select_postgres(self, label: String) {
+        self.select_connection(Some(label), false, true, POSTGRES_START);
+    }
+    fn select_connection(self, label: Option<String>, writable: bool, postgres: bool, query: &str) {
+        self.alert.set(None);
+        self.filename.set(label);
+        self.postgres.set(postgres);
+        self.writable.set(writable);
+        self.transaction
+            .set(if postgres { Some(false) } else { None });
+        self.before_transaction.set(false);
+        self.changed.set(false);
+        self.objects.set(String::new());
+        self.tables.set(vec![]);
+        self.clear_results();
+        self.add(None, query.into());
+        self.run(false);
+    }
     pub fn change_database(self, action: ConnectionAction) {
         let open_file = action != ConnectionAction::Sample;
         if self.busy.get_untracked().is_some() || self.transaction.get_untracked() != Some(false) {
@@ -471,19 +589,12 @@ impl Workspace {
             match opened {
                 Ok(None) if open_file => (),
                 Ok(filename) => {
-                    self.filename.set(filename);
-                    self.writable.set(matches!(
-                        action,
-                        ConnectionAction::Create | ConnectionAction::Edit
-                    ));
-                    self.transaction.set(None);
-                    self.before_transaction.set(false);
-                    self.changed.set(false);
-                    self.objects.set(String::new());
-                    self.tables.set(vec![]);
-                    self.clear_results();
-                    self.add(None, if open_file { SCHEMA } else { CUSTOMERS }.into());
-                    self.run(false);
+                    self.select_connection(
+                        filename,
+                        matches!(action, ConnectionAction::Create | ConnectionAction::Edit),
+                        false,
+                        if open_file { SCHEMA } else { CUSTOMERS },
+                    );
                 }
                 Err(e) => self.alert.set(Some(e)),
             }

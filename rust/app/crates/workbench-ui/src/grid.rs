@@ -5,7 +5,7 @@ use crate::{
 };
 use leptos::prelude::*;
 use std::sync::Arc;
-use workbench_types::{CellValue, QueryResult};
+use workbench_types::{CellValue, QueryResult, compare_cells};
 
 const PAGE_SIZE: usize = 100;
 const CELL_PREVIEW: usize = 160;
@@ -76,9 +76,11 @@ pub fn Results(s: Workspace) -> impl IntoView {
 fn DataGrid(s: Workspace, result: Arc<QueryResult>) -> impl IntoView {
     let data = Arc::clone(&result);
     let inspect = Arc::clone(&result);
+    let sort = RwSignal::new(None::<(usize, bool)>);
     let indices = Memo::new(move |_| {
         let filter = s.filter.get().to_lowercase();
-        data.rows
+        let mut matches = data
+            .rows
             .iter()
             .enumerate()
             .filter(|(_, row)| {
@@ -88,14 +90,33 @@ fn DataGrid(s: Workspace, result: Arc<QueryResult>) -> impl IntoView {
                         .any(|cell| raw(cell).to_lowercase().contains(&filter))
             })
             .map(|(i, _)| i)
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        if let Some((column, descending)) = sort.get() {
+            matches.sort_by(|&a, &b| {
+                let order = compare_cells(&data.rows[a][column], &data.rows[b][column]);
+                if descending { order.reverse() } else { order }
+            });
+        }
+        matches
     });
     let total = result.rows.len();
     let partial = result.truncated;
     let columns = result
         .columns
         .iter()
-        .map(|name| view! {<th scope="col"><bdi>{name.clone()}</bdi></th>})
+        .enumerate()
+        .map(|(index, name)| {
+            let direction = move || sort.get().filter(|(key, _)| *key == index).map(|(_, desc)| desc);
+            view! {
+                <th scope="col" aria-sort=move ||match direction(){Some(false)=>"ascending",Some(true)=>"descending",None=>"none"}>
+                    <button class="column-sort" title=s.tr(m::SORT_HINT) on:click=move |_|{
+                        sort.set(match direction(){Some(false)=>Some((index,true)),Some(true)=>None,None=>Some((index,false))});
+                        s.page.set(0);
+                        s.selected.set(None);
+                    }><bdi>{name.clone()}</bdi><span aria-hidden="true">{move ||match direction(){Some(false)=>"↑",Some(true)=>"↓",None=>"↕"}}</span></button>
+                </th>
+            }
+        })
         .collect_view();
     view! {
         <div class="grid-body">

@@ -24,11 +24,12 @@ struct Empty {}
 async fn call<T: DeserializeOwned>(command: &str, args: impl Serialize) -> Result<T, String> {
     let window = web_sys::window().ok_or("Window unavailable")?;
     if !js_sys::Reflect::has(&window, &"__TAURI__".into()).unwrap_or(false) {
-        return Err("Open the installed desktop app to use SQLite.".into());
+        return Err("Open the installed desktop app to use database commands.".into());
     }
     let payload = args
         .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
         .map_err(|e| e.to_string())?;
+    drop(args);
     let response = invoke(command, payload)
         .await
         .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))?;
@@ -40,6 +41,13 @@ pub async fn execute(sql: &str) -> Result<QueryResult, String> {
 }
 pub async fn inspect() -> Result<Vec<TableInfo>, String> {
     call("inspect_database", Empty {}).await
+}
+#[derive(Serialize)]
+struct Structure {
+    name: String,
+}
+pub async fn structure(name: String) -> Result<workbench_types::TableStructure, String> {
+    call("table_structure", Structure { name }).await
 }
 pub async fn cancel() -> Result<(), String> {
     call("cancel_query", Empty {}).await
@@ -88,4 +96,33 @@ struct Dirty {
 
 pub async fn set_dirty(dirty: bool) -> Result<(), String> {
     call("set_dirty", Dirty { dirty }).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostgresConnection {
+    pub host: String,
+    pub port: u16,
+    pub database: String,
+    pub user: String,
+    pub password: String,
+    pub allow_plain_loopback: bool,
+}
+
+// Avoid retaining a raw driver diagnostic in UI state. It could include connection details.
+pub async fn connect_postgres(connection: PostgresConnection) -> Result<String, ()> {
+    call("connect_postgres", connection).await.map_err(|_| ())
+}
+
+#[derive(serde::Deserialize)]
+pub struct Script {
+    pub name: String,
+    pub sql: String,
+}
+
+pub async fn open_script() -> Result<Option<Script>, String> {
+    call("open_script", Empty {}).await
+}
+pub async fn save_script(sql: &str) -> Result<Option<String>, String> {
+    call("save_script", Execute { sql }).await
 }
