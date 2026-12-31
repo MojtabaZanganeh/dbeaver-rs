@@ -382,9 +382,11 @@ try {
     assert.equal(process.env.CI_PG_HOST, '127.0.0.1');
     assert.equal(process.env.CI_PG_DATABASE, 'workbench_ci');
     return execFileSync(join(process.env.CI_PG_BIN, 'psql.exe'), [
-      '--no-psqlrc', '--no-password', '--set', 'ON_ERROR_STOP=1', '--command', sql,
+      '--no-psqlrc', '--no-password', '--set', 'ON_ERROR_STOP=1', '--file', '-',
     ], {
-      encoding: 'utf8', windowsHide: true, timeout: 5000,
+      // Windows psql converts Unicode command-line arguments through its ANSI
+      // code page. UTF-8 stdin keeps Persian fixture identifiers exact.
+      input: sql + '\n', encoding: 'utf8', windowsHide: true, timeout: 5000,
       env: { ...process.env, PGHOST: process.env.CI_PG_HOST, PGPORT: process.env.CI_PG_PORT,
         PGDATABASE: process.env.CI_PG_DATABASE, PGUSER: 'ci_admin',
         PGPASSWORD: 'disposable_admin_ci_only', PGCLIENTENCODING: 'UTF8', PGCONNECT_TIMEOUT: '2',
