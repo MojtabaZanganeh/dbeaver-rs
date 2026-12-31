@@ -40,7 +40,7 @@ pub fn SchemaPicker(s: Workspace) -> impl IntoView {
                         let selected_name=name.clone();
                         view!{
                             <option value=name.clone() dir="ltr"
-                                prop:selected=move ||s.schema.with(|selected|selected.as_ref()==Some(&selected_name))>{name}</option>
+                                prop:selected=move ||s.schema.with(|selected|selected.as_ref()==Some(&selected_name))>{name.clone()}</option>
                         }
                     } />
                 </select>

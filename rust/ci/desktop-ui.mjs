@@ -409,6 +409,14 @@ try {
   await expect(schemaSelect).toBeEnabled();
   await expect(schemaSelect).toHaveValue(selectedSchema);
   await expect(rows).toHaveCount(0);
+  await page.locator('.navigator .section-title button').click();
+  await expect(schemaSelect).toBeEnabled();
+  await expect(schemaSelect).toHaveValue(selectedSchema);
+  await expect(schemaSelect.locator('option')).toHaveText([
+    'Default search path (public)', selectedSchema, 'public',
+  ]);
+  await expect(page.locator('.table-name bdi')).toHaveText(['ci_accounts']);
+  await expect(page.locator('.alert')).toContainText('USAGE permission is missing');
   await schemaSelect.selectOption('');
   await expect(schemaSelect).toBeEnabled();
   await expect(schemaSelect).toHaveValue('');
@@ -433,6 +441,7 @@ try {
   await run.click();
   await expect(run).toHaveClass(/\bcancel\b/);
   await expect(page.locator('.results')).toHaveAttribute('aria-busy', 'true');
+  await expect(schemaSelect).toBeDisabled();
   // Observe the real server wait before clicking Cancel so cancellation cannot
   // pass by only interrupting a queued frontend task or the connection setup.
   const serverSleeping = () => execFileSync(join(process.env.CI_PG_BIN, 'psql.exe'), [
