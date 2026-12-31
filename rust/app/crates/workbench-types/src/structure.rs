@@ -19,7 +19,7 @@ pub struct ColumnDetail {
     pub nullable: bool,
     /// One based, zero for a column outside the primary key.
     pub primary_key_position: u32,
-    /// None indicates no DEFAULT clause; DEFAULT NULL is represented as SQL text.
+    /// None means no stored default; PostgreSQL can normalize DEFAULT NULL away.
     pub default_sql: Option<String>,
     /// 0 = ordinary, 1 = hidden virtual-table field, 2/3 = virtual/stored generated.
     pub hidden: u8,

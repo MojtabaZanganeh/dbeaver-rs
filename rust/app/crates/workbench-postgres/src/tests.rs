@@ -247,7 +247,14 @@ fn postgres_live_quoted_composite_structure() -> TestResult {
         assert_eq!(details.columns[1].default_sql.as_deref(), Some("7"));
         assert!(!details.columns[1].nullable);
         assert!(details.columns[2].nullable);
-        assert!(details.columns[2].default_sql.is_some());
+        // PostgreSQL normalizes DEFAULT NULL away for this nullable column.
+        // Compare with its catalog rather than inventing an original SQL clause.
+        let stored_default: Option<String> = setup.query_one(
+            "SELECT pg_catalog.pg_get_expr(d.adbin,d.adrelid) FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=pg_catalog.to_regclass($1) AND a.attname=$2",
+            &[&quoted, &"نام y"],
+        )?.try_get(0)?;
+        assert_eq!(stored_default, None);
+        assert_eq!(details.columns[2].default_sql, stored_default);
         assert_eq!(
             details.columns[3].default_sql.as_deref(),
             Some("'تهران'::text")
