@@ -108,10 +108,10 @@ pub fn StructureDialog(s: Workspace) -> impl IntoView {
     });
     view! {
         <dialog id="structure-dialog" aria-labelledby="structure-title"
-            on:close:undelegated=move |_|{if !is_open(){s.structure.set(None);}}>
+            on:close=move |_|{if !is_open(){s.structure.set(None);}}>
             <div class="structure-head">
                 <span class="db-icon"><Icon name="table" /></span>
-                <h2 id="structure-title"><small>{s.tr(STRUCTURE)}</small><bdi>{move ||s.structure.get()}</bdi></h2>
+                <h2 id="structure-title"><small>{s.tr(STRUCTURE)}</small><bdi dir="ltr">{move ||s.structure.get()}</bdi></h2>
                 <button class="icon-btn" id="structure-close" aria-label=s.tr(m::DISMISS) title=s.tr(m::DISMISS)
                     on:click=move |_|{if let Some(d)=dialog(){d.close();}}><Icon name="close" /></button>
             </div>
@@ -156,8 +156,8 @@ fn columns(s: Workspace, data: &TableStructure) -> impl IntoView + use<> {
         let ty = if column.data_type.is_empty() {"—".to_owned()} else {column.data_type.clone()};
         view! {
             <tr>
-                <th scope="row"><bdi>{column.name.clone()}</bdi>{extra.map(|label|view!{<small>{s.tr(label)}</small>})}</th>
-                <td class="structure-type"><bdi>{ty}</bdi></td>
+                <th scope="row"><bdi dir="ltr">{column.name.clone()}</bdi>{extra.map(|label|view!{<small>{s.tr(label)}</small>})}</th>
+                <td class="structure-type"><bdi dir="ltr">{ty}</bdi></td>
                 <td>{(pk>0).then(||view!{<span class="structure-pk"><Icon name="key" />{pk}</span>})}</td>
                 <td>{s.tr(if column.nullable {YES}else{NO})}</td>
                 <td><bdi dir="ltr">{column.default_sql.clone().unwrap_or_else(||"—".into())}</bdi></td>
@@ -185,16 +185,17 @@ fn indexes(s: Workspace, data: &TableStructure) -> impl IntoView + use<> {
         };
         let terms=idx.terms.iter().map(|term| {
             let name=term.column.clone().unwrap_or_else(||s.label(EXPRESSION).to_string());
+            let name_direction=if term.column.is_some() {"ltr"}else{"auto"};
             let order=if term.descending {"DESC"}else{"ASC"};
             view!{
-                <li><bdi>{name}</bdi><span dir="ltr">{order}</span>
-                    {term.collation.clone().map(|collation|view!{<bdi class="structure-type">{collation}</bdi>})}
+                <li><bdi dir=name_direction>{name}</bdi><span dir="ltr">{order}</span>
+                    {term.collation.clone().map(|collation|view!{<bdi class="structure-type" dir="ltr">{collation}</bdi>})}
                 </li>
             }
         }).collect_view();
         view!{
             <article>
-                <div class="structure-index-title"><bdi>{idx.name.clone()}</bdi><span>{s.tr(kind)}</span>
+                <div class="structure-index-title"><bdi dir="ltr">{idx.name.clone()}</bdi><span>{s.tr(kind)}</span>
                     {idx.partial.then(||view!{<span>{s.tr(PARTIAL)}</span>})}
                 </div>
                 <ol>{terms}</ol>
@@ -211,13 +212,14 @@ fn keys(s: Workspace, data: &TableStructure) -> impl IntoView + use<> {
     }
     let rows = data.foreign_keys.iter().map(|key| {
         let target = key.target_column.clone().unwrap_or_else(||s.label(PRIMARY).to_string());
+        let target_direction=if key.target_column.is_some() {"ltr"}else{"auto"};
         view! {
             <tr>
                 <th scope="row"><bdi dir="ltr">{key.id}" / "{key.position+1}</bdi></th>
-                <td><bdi>{key.column.clone()}</bdi></td>
-                <td class="structure-type"><bdi dir="ltr"><bdi>{key.target_table.clone()}</bdi>" ("<bdi>{target}</bdi>")"</bdi></td>
-                <td><bdi>{key.on_update.clone()}</bdi></td>
-                <td><bdi>{key.on_delete.clone()}</bdi></td>
+                <td><bdi dir="ltr">{key.column.clone()}</bdi></td>
+                <td class="structure-type"><bdi dir="ltr"><bdi dir="ltr">{key.target_table.clone()}</bdi>" ("<bdi dir=target_direction>{target}</bdi>")"</bdi></td>
+                <td><bdi dir="ltr">{key.on_update.clone()}</bdi></td>
+                <td><bdi dir="ltr">{key.on_delete.clone()}</bdi></td>
             </tr>
         }
     }).collect_view();

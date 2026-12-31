@@ -129,7 +129,7 @@ pub fn PostgresPicker(s: Workspace) -> impl IntoView {
     };
     view! {
         <dialog id="postgres-dialog" aria-labelledby="postgres-title" aria-describedby="postgres-description"
-            on:close:undelegated=move |_|{clear_secret();clear_plain();error.set(None);plain.set(false);}
+            on:close=move |_|{clear_secret();clear_plain();error.set(None);plain.set(false);}
             on:keydown=move |ev: web_sys::KeyboardEvent|{if ev.key()=="Escape"{ev.prevent_default();if s.busy.get_untracked().is_none(){close();}}}>
             <form autocomplete="off" on:submit=submit>
                 <div class="pg-head">

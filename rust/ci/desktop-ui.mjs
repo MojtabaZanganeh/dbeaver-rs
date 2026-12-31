@@ -179,9 +179,27 @@ try {
   await expect(page.locator('#open-database')).toBeDisabled();
   await query('CREATE TABLE scratch (name TEXT)');
   await expect(page.locator('.table-name').getByText('scratch', { exact: true })).toBeVisible();
+  const mixedTable = 'سفارش orders';
+  await query('CREATE TABLE "سفارش orders" ("شناسه id" INTEGER PRIMARY KEY, "توضیح note" TEXT)');
+  await showStructure(mixedTable).click();
+  await expect(structureContent.locator('tbody th').first()).toContainText('شناسه id');
+  for (const [language, theme] of [['fa', 'dark'], ['fa', 'light'], ['en', 'dark'], ['en', 'light']]) {
+    // Switch before opening: a modal correctly keeps shell controls inert.
+    await page.locator('#structure-close').click();
+    if (await html.getAttribute('lang') !== language) await page.locator('#language').click();
+    if (await html.getAttribute('data-theme') !== theme) await page.locator('#theme').click();
+    await showStructure(mixedTable).click();
+    await expect(structureContent.locator('tbody th').first()).toContainText('شناسه id');
+    await expect(structure.locator('#structure-title bdi')).toHaveCSS('direction', 'ltr');
+    await expect(structureContent.locator('tbody th bdi').first()).toHaveCSS('direction', 'ltr');
+    await expect(editor).toHaveCSS('direction', 'ltr');
+    await page.screenshot({ path: join(screenshots, 'structure-' + language + '-' + theme + '.png'), animations: 'disabled' });
+  }
+  await page.locator('#structure-close').click();
   await page.locator('#rollback-transaction').click();
   await expect(state).toHaveAttribute('data-active', 'false');
   await expect(page.locator('.table-name').getByText('scratch', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.table-name').getByText(mixedTable, { exact: true })).toHaveCount(0);
   await page.locator('#begin-transaction').click();
   await expect(state).toHaveAttribute('data-active', 'true');
   await query('CREATE TABLE saved (id INTEGER PRIMARY KEY)');
